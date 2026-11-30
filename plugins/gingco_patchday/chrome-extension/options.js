@@ -49,7 +49,7 @@ $('save').onclick = async () => {
   const dup = map.map(m => m.domain).filter((d, i, a) => a.indexOf(d) !== i);
   if (dup.length) return flash('Domain doppelt: ' + [...new Set(dup)].join(', '));
   const schedTime = /^([01]\d|2[0-3]):[0-5]\d$/.test($('schedTime').value) ? $('schedTime').value : '09:30';
-  const late = $('sched').checked && (schedTime < '09:00' || schedTime > '17:00') ? ' Hinweis: Zeitplan außerhalb 09:00–17:00.' : '';
+  const late = $('sched').checked && (schedTime < '09:00' || schedTime > '18:00') ? ' Hinweis: Zeitplan außerhalb 09:00–18:00.' : '';
   chrome.storage.local.set({ names, askTime: $('askTime').checked, wd, map, auto: $('auto').checked,
     sched: $('sched').checked, schedDay: Number($('schedDay').value), schedTime }, () => {
     showNext();
