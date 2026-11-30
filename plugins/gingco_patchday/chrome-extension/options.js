@@ -34,6 +34,8 @@ chrome.storage.local.get(['names', 'askTime', 'wd', 'map', 'auto', 'sched', 'sch
   if (!(c.map || []).length) row();
 });
 $('addRow').onclick = () => row();
+$('schedTest').onclick = () => chrome.runtime.sendMessage({ type: 'schedTest' }, r =>
+  flash(r && r.started ? 'Test gestartet (gespeicherte Einstellungen).' : 'Läuft bereits – Fortschrittsseite ist geöffnet.'));
 $('save').onclick = async () => {
   const names = $('names').value.split(',').map(x => x.trim()).filter(Boolean);
   const wd = wdValue();

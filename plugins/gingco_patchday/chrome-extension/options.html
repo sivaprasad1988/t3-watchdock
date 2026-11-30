@@ -10,8 +10,8 @@
 <small>Namen aus den Einstellungen, Uhrzeit automatisch, „Keine Updates gefunden“ ohne Rückfrage, Speichern ohne Bestätigung. Protokoll bisher für eine andere Website verwendet = überspringen. Einzelstart (Symbol / Button) bleibt mit Rückfragen.</small>
 <label><input type="checkbox" id="sched"> Zeitplan: „Alle ausführen“ wöchentlich automatisch starten</label>
 <div><select id="schedDay"><option value="1">Montag</option><option value="2">Dienstag</option><option value="3">Mittwoch</option><option value="4">Donnerstag</option><option value="5">Freitag</option><option value="6">Samstag</option><option value="0">Sonntag</option></select>
-<input type="time" id="schedTime"> <small id="next"></small></div>
-<small>Chrome muss laufen, T3 Watchdock erreichbar und OpenProject angemeldet sein (sonst wartet der Lauf bis zu 10 Min. auf die Anmeldung). Verpasst (Chrome geschlossen) = Nachholen beim nächsten Chrome-Start, max. 12 Std. danach. Uhrzeit zwischen 09:00 und 17:00 wählen: Zeilen für heute bekommen die aktuelle Uhrzeit.</small>
+<input type="time" id="schedTime"> <button id="schedTest" type="button" style="margin-top:0">Jetzt testen</button> <small id="next"></small></div>
+<small>Chrome muss laufen, T3 Watchdock erreichbar und OpenProject angemeldet sein (sonst wartet der Lauf bis zu 10 Min. auf die Anmeldung). Verpasst (Chrome geschlossen) = Nachholen beim nächsten Chrome-Start, max. 12 Std. danach. Uhrzeit zwischen 09:00 und 17:00 wählen: Zeilen für heute bekommen die aktuelle Uhrzeit. „Jetzt testen“ startet den Lauf sofort wie der Zeitplan (gespeicherte Einstellungen, Automatik falls aktiv) – es wird wirklich ins Protokoll geschrieben.</small>
 <label for="wd">T3 Watchdock – Adresse</label>
 <input type="url" id="wd" placeholder="http://127.0.0.1:8787">
 <small>Beim Speichern fragt Chrome einmal nach dem Zugriff auf diese Adresse (für „Alle ausführen“ und „Projekte laden“).</small>

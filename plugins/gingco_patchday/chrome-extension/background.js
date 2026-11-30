@@ -56,6 +56,13 @@ chrome.alarms.onAlarm.addListener(a => {
   startScheduled();
 });
 chrome.runtime.onStartup.addListener(() => syncAlarm(true));
+// "Jetzt testen" in den Einstellungen: Lauf wie vom Zeitplan, sofort (Termin und lastRun bleiben unverändert)
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (!(msg && msg.type === 'schedTest')) return;
+  log('Zeitplan: Test');
+  openBatch('?sched=1').then(started => reply({ started }));
+  return true;   // Antwort asynchron
+});
 chrome.storage.onChanged.addListener((ch, area) => {
   if (area === 'local' && ['sched', 'schedDay', 'schedTime'].some(k => k in ch)) syncAlarm(false);
 });
