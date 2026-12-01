@@ -13,7 +13,7 @@ from .security import (_passed, advisories, nginx_latest, nginx_status, php_cycl
                        site_packages, typo3_security_feed)
 from .extensions import _vparse
 from .versions import APACHE_BAD, ICONS, db_state, php_state, release_data, typo3_state, web_state
-from .t3monitor import T3M_ENVS, _n, _upd_text, t3m_cfg, t3m_fetch, t3m_history_file, t3m_key
+from .t3monitor import T3M_ENVS, _n, _upd_text, t3m_advisories, t3m_cfg, t3m_fetch, t3m_history_file, t3m_key
 from .watcher import check_typo3
 from .updates import send_update_commands
 
@@ -159,8 +159,9 @@ def task_security():
     order = {p["id"]: i for i, p in enumerate(config()["projects"])}
     for p, env, d in sites:
         php = php_status(d.get("php"), cycles) if d.get("php") else None
-        found = site_advisories(site_packages(d), adv)
-        keys = {f"adv:{a['id']}:{a['package']}:{a['version']}" for a in found}
+        found = site_advisories(site_packages(d), adv)       # stored for all; reported only for ELTS projects
+        shown = found if p.get("elts") else []
+        keys = {f"adv:{a['id']}:{a['package']}:{a['version']}" for a in shown}
         if php and php["severity"]:
             keys.add(f"php:{php['state']}:{php['version']}:{php.get('latest')}")
         ngs = nginx_status(d.get("webserver"), ngx)
@@ -173,7 +174,7 @@ def task_security():
             h["security"] = {"checked": now(), "php": php, "advisories": found, "nginx": ngs,
                              "reported": sorted(keys)}
             save(hf, h)
-        n_adv += len(found)
+        n_adv += len(shown)
         n_php += bool(php and php["severity"])
         n_ngx += bool(ngs and ngs["severity"])
         n_new += len(new)
@@ -191,7 +192,7 @@ def task_security():
             sev = ("Unsupported", "bad") if ngs["state"] == "unsupported" else ("Update", "warn")
             rows.append(_sec_row(site, label, f"nginx {ngs['version']} → {ngs['latest']}", ngs["text"].split(" · ", 1)[-1], sev,
                                  any(k.startswith("nginx:") for k in new)))
-        for x in found:
+        for x in shown:
             r = (x.get("severity") or "").lower()
             sev = (r.capitalize(), ADV_TONE[r]) if r in ADV_TONE else ("Not rated", "warn")
             rows.append(_sec_row(site, label, x["title"], " · ".join(
@@ -292,7 +293,7 @@ def version_report():
         base = {"project": p["id"], "name": p["name"], "env": env, "env_label": T3M_ENVS[env]["label"],
                 "url": f"{u.scheme}://{u.netloc}/" if u.scheme in ("http", "https") and u.netloc else None}
         pos = (order.get(p["id"], 999), envs.index(env))   # advisories: by site, then severity
-        adv = (load(t3m_history_file(p["id"], env), {"snapshots": []}).get("security") or {}).get("advisories") or []
+        adv = t3m_advisories(p, load(t3m_history_file(p["id"], env), {"snapshots": []}))
         db, kind = db_state(d.get("db"), rel)
         web, wname, cves = web_state(d.get("webserver"), rel)
         cells = [{**typo3_state(d.get("typo3"), adv, rel), "kind": "TYPO3", "elts": bool(p.get("elts"))}, {**php_state(d.get("php"), rel), "kind": "PHP"},

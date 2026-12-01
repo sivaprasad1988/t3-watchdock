@@ -1021,7 +1021,7 @@ function viewForm(p) {
       </section>
       <div class="card"><h2 class="sec-title">TYPO3 ELTS</h2>
         <label class="check" style="margin-bottom:12px"><input type="checkbox" name="elts" ${v.elts ? "checked" : ""}> Runs TYPO3 ELTS (extended long term support)</label>
-        <div class="hint" style="margin:-6px 0 0">Off = ELTS releases are not shown as TYPO3 updates on the card, only as a note in the TYPO3 status.</div>
+        <div class="hint" style="margin:-6px 0 0">Off = ELTS releases are not shown as TYPO3 updates on the card, only as a note in the TYPO3 status, and no security advisories (TYPO3 core and extensions) are shown.</div>
       </div>
       <div class="card"><h2 class="sec-title">GitLab pipelines</h2>
         <label class="check" style="margin-bottom:12px"><input type="checkbox" name="ci" ${v.ci !== false ? "checked" : ""}> Uses GitLab CI/CD (pipelines)</label>
