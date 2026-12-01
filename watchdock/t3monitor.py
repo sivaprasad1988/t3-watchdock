@@ -312,13 +312,23 @@ def t3m_launcher_link(pid):
     return app_url(f"#/p/{urllib.parse.quote(pid)}")
 
 
+def t3m_advisories(p, h):
+    """Security advisories (TYPO3 core and extensions) of an instance, from its history h.
+    Shown only for projects marked "Runs TYPO3 ELTS" in their settings; other projects get none."""
+    return ((h.get("security") or {}).get("advisories") or []) if p and p.get("elts") else []
+
+
 def t3m_view(pid, env="production"):
     h = load(t3m_history_file(pid, env), {"snapshots": []})
     snaps = h.get("snapshots", [])
+    p = next((x for x in config()["projects"] if x["id"] == pid), None)
+    sec = {k: v for k, v in (h.get("security") or {}).items() if k != "reported"}
+    if sec:
+        sec["advisories"] = t3m_advisories(p, h)
     return {"env": env, "key_set": bool(t3m_key(pid, env)), "last_check": h.get("last_check"), "last_error": h.get("last_error"),
             "current": snaps[0]["data"] if snaps else None,
             "since": snaps[0]["t"] if snaps else None,
-            "security": {k: v for k, v in (h.get("security") or {}).items() if k != "reported"} or None,
+            "security": sec or None,
             "updates": t3m_update_rows(snaps),
             "history": [{"t": x["t"], "last": x["last"], "changes": x["changes"],
                          "typo3": x["data"].get("typo3")} for x in snaps]}
@@ -338,7 +348,7 @@ def t3m_summary():
             out.setdefault(p["id"], {})[env] = {
                 "typo3": c.get("typo3"), **{k: c.get(k) for k in T3M_SERVER}, "errors": sev.count(2), "warnings": sev.count(1), "has_data": bool(c),
                 "ext_updates": len(upd), "ext_major": sum(1 for x in upd if x.get("major")),
-                "advisories": len((h.get("security") or {}).get("advisories") or []),
+                "advisories": len(t3m_advisories(p, h)),
                 "php_check": (h.get("security") or {}).get("php"),
                 "nginx_check": (h.get("security") or {}).get("nginx"),
                 "last_check": h.get("last_check"), "last_error": h.get("last_error")}
