@@ -222,7 +222,8 @@ def t3m_fetch(project, env="production", alert=True):
             cred = f"{auth_user}:{t3m_auth_password(pid, env)}".encode()
             headers["Authorization"] = "Basic " + base64.b64encode(cred).decode()
         # t3monitor >= TYPO3 12 answers "?t3monitor=1" (middleware); on TYPO3 10/11 only "?eID=t3monitor" works and
-        # "?t3monitor=1" falls through to the site's 404 page -> retry with eID on 404.
+        # "?t3monitor=1" falls through to the site's 404 page -> retry with eID on 404. Some sites answer unknown
+        # URLs with a normal page (HTTP 200) instead of a 404 -> also retry with eID when the answer is an HTML page.
         triggers = ({"t3monitor": 1}, {"eID": "t3monitor"})
         for i, trigger in enumerate(triggers):
             q = urllib.parse.urlencode({**trigger, "secret": key[:32], "reports": T3M_REPORTS})
@@ -230,6 +231,8 @@ def t3m_fetch(project, env="production", alert=True):
             try:
                 with urllib.request.urlopen(req, timeout=60) as r:
                     raw = r.read().decode("utf-8", errors="replace").strip()
+                if raw.startswith("<") and i + 1 < len(triggers):
+                    continue
                 break
             except urllib.error.HTTPError as e:
                 if e.code == 404 and i + 1 < len(triggers):
@@ -329,7 +332,8 @@ def t3m_view(pid, env="production"):
             "current": snaps[0]["data"] if snaps else None,
             "since": snaps[0]["t"] if snaps else None,
             "security": sec or None,
-            "updates": t3m_update_rows(snaps),
+            # + older rows imported once from another monitor (e.g. T3Monitor hub), all before the first own snapshot
+            "updates": t3m_update_rows(snaps) + h.get("imported_updates", []),
             "history": [{"t": x["t"], "last": x["last"], "changes": x["changes"],
                          "typo3": x["data"].get("typo3")} for x in snaps]}
 
