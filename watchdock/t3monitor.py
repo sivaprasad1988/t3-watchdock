@@ -332,7 +332,8 @@ def t3m_view(pid, env="production"):
             "current": snaps[0]["data"] if snaps else None,
             "since": snaps[0]["t"] if snaps else None,
             "security": sec or None,
-            "updates": t3m_update_rows(snaps),
+            # + older rows imported once from another monitor (e.g. T3Monitor hub), all before the first own snapshot
+            "updates": t3m_update_rows(snaps) + h.get("imported_updates", []),
             "history": [{"t": x["t"], "last": x["last"], "changes": x["changes"],
                          "typo3": x["data"].get("typo3")} for x in snaps]}
 

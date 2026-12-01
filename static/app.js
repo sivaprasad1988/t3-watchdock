@@ -792,7 +792,8 @@ function updHistoryBody(rows) {
       return `<tr class="${r.core ? "core" : ""} ${r.action}" ${r.composer && ver ? `data-composer="${esc(r.composer)}" data-version="${esc(ver)}" data-core="${r.core ? 1 : ""}"` : ""}>
       <td>${esc(dmy(r.t))}</td><td>${esc(r.old || "–")}</td><td class="act" title="${lbl}">${ic}</td><td>${esc(r.new || "–")}</td>
       <td><code>${esc(r.key)}</code></td><td>${esc(r.title)}</td><td class="rel-time"></td><td class="rel-sum"></td></tr>`; }).join("")}
-    </tbody></table></div><p class="sub" style="margin:6px 0 0">Recorded from TYPO3 health checks. Available since = release date of the installed version (removed: of the old version) on Packagist; description = first changelog line (GitHub/GitLab).</p>`;
+    </tbody></table></div><p class="sub" style="margin:6px 0 0">Recorded from TYPO3 health checks${rows.some(r => r.imported)
+      ? ` (rows up to ${esc(dmy(rows.find(r => r.imported).t))} and older: imported from the T3Monitor hub)` : ""}. Available since = release date of the installed version (removed: of the old version) on Packagist; description = first changelog line (GitHub/GitLab).</p>`;
 }
 async function loadReleaseInfo(det) {
   if (det.dataset.loaded) return;
