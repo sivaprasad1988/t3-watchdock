@@ -119,12 +119,21 @@ async function writeOP(data, cfg, o = {}) {
     const vr = dash(v) ? null : new RegExp(B + 'v?' + rxE(String(v).toLowerCase()) + E);
     return ls.some(l => k.test(l) && (!vr || vr.test(l)));
   };
+  // Update gilt als eingetragen, wenn es in einer Zeile vom selben Tag oder bis zu 7 Tage davor steht: T3 Watchdock erkennt
+  // ein Update erst beim nächsten Health Check (z. B. Update am 08.12. nachmittags, erkannt am 09.12. morgens)
+  const NEAR = 7;
+  const nearLns = d => {
+    const from = new Date(Date.parse(d + 'T00:00:00Z') - NEAR * 864e5).toISOString().slice(0, 10);
+    return [...byD].filter(([x]) => x >= from && x <= d).flatMap(([, rs]) => rs.flatMap(lns));
+  };
   const neu = [], add = [];
   for (const g of data.groups) {
+    const ls = nearLns(g.d);
+    const miss = g.items.filter(i => !has(ls, i));
+    if (!miss.length) continue;
     const rs = byD.get(g.d);
-    if (!rs) { neu.push(g); continue; }
-    const miss = g.items.filter(i => !has(rs.flatMap(lns), i));
-    if (miss.length) add.push({ g: { ...g, items: miss }, r: rs[0] });
+    if (rs) add.push({ g: { ...g, items: miss }, r: rs[0] });
+    else neu.push({ ...g, items: miss });
   }
   const legacy = exRows.some(r => /^\d{1,2}\.\d{1,2}\.\d{4}/.test(cellTxt(r)));
   const fmtD = d => legacy ? d.split('-').reverse().join('.') : d;

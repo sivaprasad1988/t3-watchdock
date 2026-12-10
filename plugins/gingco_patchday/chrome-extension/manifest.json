@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Patchday",
-  "version": "2.2",
+  "version": "2.3",
   "description": "Überträgt die Update-Historie aus T3 Watchdock ins OpenProject Patchday Protokoll.",
   "permissions": [
     "scripting",
