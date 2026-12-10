@@ -120,11 +120,56 @@ def ext_latest(composer, typo3):
     return best[1] if best else ""
 
 
+TER_API = "https://extensions.typo3.org/api/v1/extension/"
+_ter_cache = {}                                      # extension key -> (fetched_at, composer name or "")
+_ter_last = [0.0]                                    # time of the last TER request: TER answers bursts with 429 / 500
+TER_GAP = 1.0                                        # seconds between TER requests
+
+
+def ter_composer(key):
+    """Composer name of an extension from TER (extensions.typo3.org) by extension key; "" if not in TER.
+    For non-composer installs (TYPO3 10/11 classic mode), where t3monitor reports no composer name."""
+    if not re.fullmatch(r"[a-z0-9_]+", key or ""):
+        return ""
+    hit = _ter_cache.get(key)
+    if hit and time.time() - hit[0] < PKG_TTL:
+        return hit[1]
+    req = urllib.request.Request(TER_API + key, headers={"User-Agent": "t3-watchdock", "Accept": "application/json"})
+    time.sleep(max(0.0, _ter_last[0] + TER_GAP - time.time()))
+    _ter_last[0] = time.time()
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            raw = json.loads(r.read())
+        ext = raw[0] if isinstance(raw, list) and raw else {}
+        name = str((ext.get("meta") or {}).get("composer_name") or "").strip()
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise RuntimeError(f"TER HTTP {e.code}") from (e if e.code == 429 else None)
+        name = ""                                    # own / private extension
+    _ter_cache[key] = (time.time(), name)
+    return name
+
+
 def t3m_add_updates(data):
-    """Adds latest/update/major to every public extension (errors never fail the TYPO3 health check)."""
+    """Adds latest/update/major to every public extension (errors never fail the TYPO3 health check).
+    Extensions without a composer name (non-composer install) get it from TER by extension key."""
     down = None                                      # Packagist unreachable -> skip the rest of this run
-    for e in data["extensions"].values():
-        if e.get("local") or not e.get("composer"):
+    ter_down = None                                  # TER error (e.g. HTTP 429 rate limit) -> no more TER requests
+    for k, e in data["extensions"].items():
+        if e.get("local"):
+            continue
+        if not e.get("composer"):
+            try:
+                if ter_down:
+                    raise RuntimeError(ter_down)
+                e["composer"] = ter_composer(k)
+            except Exception as ex:
+                msg = ter_down or str(getattr(ex, "reason", ex))
+                if isinstance(ex.__cause__, urllib.error.HTTPError) or isinstance(ex, (urllib.error.URLError, OSError)):
+                    ter_down = msg                   # 429 rate limit or TER not reachable: stop for this run
+                e["latest_error"] = f"TER: {msg}"[:200]
+                continue
+        if not e.get("composer"):
             continue
         if down:
             e["latest_error"] = down
