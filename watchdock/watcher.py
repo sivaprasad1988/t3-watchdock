@@ -3,13 +3,15 @@ import datetime
 import json
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 from .core import FINAL_STATUSES, MAIL_WATCH_POLL, MAIL_WATCH_TIMEOUT, TYPO3_API, TYPO3_RELEASES, config, log, notify, now, stop_event
 from .alerts import notify_event
 from .db import (kv_get, kv_set, mail_watch_add, mail_watch_done, mail_watches, typo3_announce, typo3_latest_merge,
                  typo3_seen, typo3_seen_set, user_token)
-from .gitlab import as_user, find_project, gitlab, run_pipeline
+from .gitlab import as_user, claim_scan, find_project, gitlab, run_pipeline
+from .t3monitor import T3M_ENVS, t3m_cfg, t3m_fetch, t3m_key
 
 
 def _mail_watch_done(pipeline_id):
@@ -67,6 +69,51 @@ def resume_mail_watches():
 
 
 # ---------------------------------------------------------------- TYPO3 watcher
+PIPELINE_POLL = 120                                 # seconds between GitLab polls for finished pipelines
+PIPELINE_OVERLAP = 600                              # each poll looks this far back (clock skew, slow GitLab)
+
+
+def watch_pipelines():
+    """TYPO3 health check after every finished pipeline, also pipelines started outside T3 Watchdock (git push,
+    merge, GitLab UI). Every PIPELINE_POLL seconds: pipelines of each project (CI on, GitLab path, owner) updated
+    since the last poll, read with the owner's token. success/failed -> health check of the deployed instance
+    (production branch -> Production, other branches -> Staging), once per pipeline (claim_scan)."""
+    since, errors = {}, {}                          # project id -> time of the last successful poll / last error
+    while not stop_event.wait(PIPELINE_POLL):
+        for p in config()["projects"]:
+            if p.get("ci") is False or not p.get("path") or not p.get("owner"):
+                continue
+            envs = [e for e in T3M_ENVS if t3m_cfg(p, e).get("url") and t3m_key(p["id"], e)]
+            if not envs:
+                continue
+            start = datetime.datetime.now(datetime.timezone.utc)
+            if p["id"] not in since:                # first poll: baseline, older pipelines are not checked
+                since[p["id"]] = start
+                continue
+            after = (since[p["id"]] - datetime.timedelta(seconds=PIPELINE_OVERLAP)).isoformat(timespec="seconds")
+            try:
+                with as_user(p["owner"]):
+                    pls = gitlab(p, "GET", f"/pipelines?updated_after={urllib.parse.quote(after)}&per_page=100")
+            except Exception as e:
+                if errors.get(p["id"]) != str(e):   # log once per new error text
+                    log(f"Pipeline watch {p['id']}: {e}")
+                errors[p["id"]] = str(e)
+                continue
+            errors.pop(p["id"], None)
+            since[p["id"]] = start
+            prod_ref, todo = (p.get("production") or {}).get("ref"), {}
+            for pl in pls or []:
+                env = "production" if pl.get("ref") == prod_ref else "staging"
+                if pl.get("status") in ("success", "failed") and env in envs and claim_scan(pl["id"]):
+                    todo.setdefault(env, []).append(f"#{pl['id']} {pl['status']}")
+            for env, ids in todo.items():           # one check per instance, also when several pipelines finished
+                log(f"Pipeline {', '.join(ids)}: TYPO3 health check of {p['id']} ({env})")
+                try:
+                    t3m_fetch(p, env)               # alert=True: message on failure / new errors / new updates
+                except Exception:
+                    pass                            # stored as last_error and already logged / notified
+
+
 def latest_typo3(major):
     with urllib.request.urlopen(TYPO3_API.format(major=int(major)), timeout=30) as r:
         return json.load(r)["version"]

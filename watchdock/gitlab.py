@@ -220,6 +220,18 @@ def run_pipeline(project, variables, trigger, play_jobs=(), ref=None):
     return p
 
 
+_scanned, _scan_lock = set(), threading.Lock()      # pipelines whose TYPO3 health check already ran
+
+
+def claim_scan(pipeline_id):
+    """True only for the first caller per pipeline: scan_after_pipeline and the pipeline watch never both check."""
+    with _scan_lock:
+        if pipeline_id in _scanned:
+            return False
+        _scanned.add(pipeline_id)
+        return True
+
+
 def scan_after_pipeline(project, pipeline_id, ref, timeout=7200):
     """Wait until the pipeline has finished, then run the TYPO3 health check (t3monitor) of the deployed instance:
     the production branch -> Production, any other branch -> Staging. Skipped if that instance is not set up."""
@@ -238,6 +250,8 @@ def scan_after_pipeline(project, pipeline_id, ref, timeout=7200):
         stop_event.wait(30)
     if status not in FINAL_STATUSES or status in ("canceled", "skipped"):
         return                                     # nothing was deployed (or still running after the timeout)
+    if not claim_scan(pipeline_id):
+        return                                     # the pipeline watch was faster
     log(f"Pipeline #{pipeline_id} {status}: TYPO3 health check of {project['id']} ({env})")
     try:
         t3m_fetch(project, env)                    # alert=True: message on failure / new errors / new updates
