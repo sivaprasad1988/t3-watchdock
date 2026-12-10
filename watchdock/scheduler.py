@@ -278,13 +278,20 @@ def task_releases():
 REPORT_COLS = [("typo3", "TYPO3"), ("php", "PHP"), ("db", "Database"), ("web", "Web server")]
 
 
-def version_report():
+def version_report(fresh=True):
     """TYPO3, PHP, database and web server of every site against the newest releases, plus known advisories.
-    Shared by the daily email and the Versions page; the last result is kept in kv 'version_report'."""
+    Shared by the daily email and the Versions page; the last result is kept in kv 'version_report'.
+    fresh=False (Versions page): site versions always from the newest t3monitor snapshots, release data (internet
+    sources) reused from the last fresh run, so the page shows current project data without slow requests."""
     sites = _monitored_sites()
     if not sites:
         raise RuntimeError("No t3monitor data yet (run the TYPO3 health check first)")
-    rel = release_data()
+    cached = None if fresh else kv_get("version_release_data")
+    if cached:
+        rel, checked = {**cached["rel"], "typo3_latest": typo3_latest()}, cached["checked"]
+    else:
+        rel, checked = release_data(), now()
+        kv_set("version_release_data", {"rel": rel, "checked": checked})
     order = {p["id"]: i for i, p in enumerate(config()["projects"])}
     envs = list(T3M_ENVS)
     out, advs, count = [], [], {t: 0 for t in ICONS}
@@ -334,7 +341,7 @@ def version_report():
         x["status"] = worst(tones)
         site_counts[x["status"]] += 1
         site_counts["partial"] += x["status"] == "ok" and "muted" in tones
-    rep = {"generated": now(), "sites": out, "advisories": advs, "newest": newest, "counts": count, "site_counts": site_counts,
+    rep = {"generated": now(), "releases_checked": checked, "sites": out, "advisories": advs, "newest": newest, "counts": count, "site_counts": site_counts,
            "cols": [c for _, c in REPORT_COLS], "legend": [[t, m] for t, (_, m) in ICONS.items()]}
     kv_set("version_report", rep)
     return rep

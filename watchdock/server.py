@@ -428,10 +428,9 @@ def check_now():
 
 @app.get("/api/versions")
 def versions_get():
-    """Last version report (Versions page); computed once if there is none yet."""
-    from .db import kv_get
+    """Versions page: rebuilt on every call from the newest t3monitor data of all projects (release data cached)."""
     try:
-        return ok(kv_get("version_report") or version_report())
+        return ok(version_report(fresh=False))
     except RuntimeError as e:
         return send(409, {"error": str(e)})
 

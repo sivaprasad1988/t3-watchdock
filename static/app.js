@@ -1496,7 +1496,7 @@ async function viewVersions(rep) {
   }).join("");
   v.innerHTML = `<div class="sched vr">
     <div class="sched-head vr-head"><div><h1>Versions</h1>
-      <p>TYPO3, PHP, database and web server of every site compared with the newest releases · updated ${esc(relTime(rep.generated))} · daily email in <a href="#/scheduler">Scheduler</a></p></div>
+      <p>TYPO3, PHP, database and web server of every site compared with the newest releases · project data ${esc(relTime(rep.generated))}${rep.releases_checked ? ` · releases checked ${esc(relTime(rep.releases_checked))}` : ""} · daily email in <a href="#/scheduler">Scheduler</a></p></div>
       ${progBtn("versions", "Refresh versions now", `data-act="vrrefresh"`)}</div>
     <div class="t3stats vr-stats">
       ${stat("Sites", rep.sites.length, "Production and staging counted separately", "")}
