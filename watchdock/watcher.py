@@ -1,6 +1,7 @@
 """TYPO3 release watcher and pipeline result mails."""
 import datetime
 import json
+import re
 import threading
 import time
 import urllib.parse
@@ -11,7 +12,7 @@ from .alerts import notify_event
 from .db import (kv_get, kv_set, mail_watch_add, mail_watch_done, mail_watches, typo3_announce, typo3_latest_merge,
                  typo3_seen, typo3_seen_set, user_token)
 from .gitlab import as_user, claim_scan, find_project, gitlab, run_pipeline
-from .t3monitor import T3M_ENVS, t3m_cfg, t3m_fetch, t3m_key
+from .t3monitor import T3M_ENVS, t3m_cfg, t3m_fetch, t3m_key, t3m_view
 
 
 def _mail_watch_done(pipeline_id):
@@ -127,6 +128,25 @@ def elts_typo3(major):
     return {"elts": bool(rel and rel[0].get("elts")), "free": free}
 
 
+def _ver(s):
+    """'14.3.13' (also 'TYPO3 14.3.13') -> (14, 3, 13); None if no version number is found."""
+    m = re.search(r"\d+(?:\.\d+)+", s or "")
+    return tuple(int(x) for x in m.group().split(".")) if m else None
+
+
+def installed_typo3(p):
+    """Installed TYPO3 version of the instance the auto-update pipeline deploys to (production when the update
+    branch is the production branch, otherwise staging), or None if unknown. Fresh t3monitor read; on failure the
+    last stored snapshot."""
+    env = "production" if p.get("ref") and p["ref"] == (p.get("production") or {}).get("ref") else "staging"
+    if not (t3m_cfg(p, env).get("url") and t3m_key(p["id"], env)):
+        return None
+    try:
+        return t3m_fetch(p, env, alert=False)["data"].get("typo3")
+    except Exception:
+        return (t3m_view(p["id"], env).get("current") or {}).get("typo3")
+
+
 def announce_update(due):
     """Before the staging pipelines start: one message per new version (once per project and version)."""
     new = set(typo3_announce([(p["id"], v) for p, _, v in due]))
@@ -169,7 +189,13 @@ def check_typo3():
             typo3_seen_set(p["id"], v)
             log(f"Baseline TYPO3 {v} stored for {p['id']} (no trigger)")
         elif prev != v:
-            due.append((p, prev, v))
+            inst = installed_typo3(p)
+            if _ver(inst) and _ver(v) and _ver(inst) >= _ver(v):
+                # Already updated (manually or by a pipeline started elsewhere): new baseline, no pipeline, no message.
+                typo3_seen_set(p["id"], v)
+                log(f"TYPO3 {v} for {p['id']}: already installed ({inst}), no trigger")
+            else:
+                due.append((p, prev, v))
 
     # Automatic runs use the token of the project's responsible person (no shared token exists).
     ready, missing = [], []
