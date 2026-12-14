@@ -220,23 +220,64 @@ def run_pipeline(project, variables, trigger, play_jobs=(), ref=None):
     return p
 
 
-_scanned, _scan_lock = set(), threading.Lock()      # pipelines whose TYPO3 health check already ran
+_scanned, _scan_lock = {}, threading.Lock()       # pipeline id -> Event, set once its TYPO3 health check is done
 
 
 def claim_scan(pipeline_id):
-    """True only for the first caller per pipeline: scan_after_pipeline and the pipeline watch never both check."""
+    """True only for the first caller per pipeline: scan_after_pipeline, the pipeline watch and the pipeline view
+    (scan_finished) never check twice. The caller marks the check as done with scan_done."""
     with _scan_lock:
         if pipeline_id in _scanned:
             return False
-        _scanned.add(pipeline_id)
+        _scanned[pipeline_id] = threading.Event()
         return True
+
+
+def scan_done(*pipeline_ids):
+    for i in pipeline_ids:
+        ev = _scanned.get(i)
+        if ev:
+            ev.set()
+
+
+def scan_env(project, ref):
+    """Instance a pipeline deploys to: the production branch -> production, any other branch -> staging."""
+    return "production" if ref == (project.get("production") or {}).get("ref") else "staging"
+
+
+def _scan(project, pipeline_id, status, env):
+    from .t3monitor import t3m_fetch
+    log(f"Pipeline #{pipeline_id} {status}: TYPO3 health check of {project['id']} ({env})")
+    try:
+        t3m_fetch(project, env)                    # alert=True: message on failure / new errors / new updates
+    except RuntimeError:
+        pass                                       # stored as last_error and already logged / notified
+    finally:
+        scan_done(pipeline_id)
+
+
+def scan_finished(project, pl, wait=120):
+    """Pipeline view saw pipeline pl finish: run the TYPO3 health check of the deployed instance now (not up to
+    30 s later in scan_after_pipeline / the pipeline watch). If another caller already claimed it, wait until that
+    check is done, so the view then shows its result. Returns the checked env, or None (not deployed / not set up)."""
+    from .t3monitor import t3m_cfg, t3m_key
+    if pl.get("status") not in ("success", "failed"):
+        return None
+    env = scan_env(project, pl.get("ref"))
+    if not (t3m_cfg(project, env).get("url") and t3m_key(project["id"], env)):
+        return None
+    if claim_scan(pl["id"]):
+        _scan(project, pl["id"], pl["status"], env)
+    else:
+        _scanned[pl["id"]].wait(wait)
+    return env
 
 
 def scan_after_pipeline(project, pipeline_id, ref, timeout=7200):
     """Wait until the pipeline has finished, then run the TYPO3 health check (t3monitor) of the deployed instance:
     the production branch -> Production, any other branch -> Staging. Skipped if that instance is not set up."""
-    from .t3monitor import t3m_cfg, t3m_fetch, t3m_key   # lazy: t3monitor is not needed for plain GitLab calls
-    env = "production" if ref == (project.get("production") or {}).get("ref") else "staging"
+    from .t3monitor import t3m_cfg, t3m_key       # lazy: t3monitor is not needed for plain GitLab calls
+    env = scan_env(project, ref)
     if not (t3m_cfg(project, env).get("url") and t3m_key(project["id"], env)):
         return
     deadline, status = time.time() + timeout, None
@@ -251,12 +292,8 @@ def scan_after_pipeline(project, pipeline_id, ref, timeout=7200):
     if status not in FINAL_STATUSES or status in ("canceled", "skipped"):
         return                                     # nothing was deployed (or still running after the timeout)
     if not claim_scan(pipeline_id):
-        return                                     # the pipeline watch was faster
-    log(f"Pipeline #{pipeline_id} {status}: TYPO3 health check of {project['id']} ({env})")
-    try:
-        t3m_fetch(project, env)                    # alert=True: message on failure / new errors / new updates
-    except RuntimeError:
-        pass                                       # stored as last_error and already logged / notified
+        return                                     # the pipeline watch or the pipeline view was faster
+    _scan(project, pipeline_id, status, env)
 
 
 def known_host(gitlab_url):
