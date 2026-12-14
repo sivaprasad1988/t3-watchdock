@@ -620,6 +620,21 @@ function secBody(sec) {
       : `<p class="empty">No known security advisories for TYPO3 core and the public extensions.</p>`}`;
 }
 
+// Project page: reload a System tile when a newer health check is stored than the one shown (after a pipeline,
+// the schedule or another tab), so its chips (errors, warnings, ↑ updates) never stay stale; short message then.
+const t3mSeen = {};                                  // "project:env" -> last_check of the check the tile shows
+async function t3mPoll(p) {
+  const envs = T3M_ENVS.filter(e => t3mOn(p, e) && `${p.id}:${e.env}` in t3mSeen && !PROG[`t3m:${p.id}:${e.env}`]);
+  if (!envs.length) return;
+  let sum; try { sum = (await api("/api/t3monitor/summary"))[p.id] || {}; } catch { return; }
+  for (const e of envs) {
+    const lc = sum[e.env]?.last_check;
+    if (!lc || lc === t3mSeen[`${p.id}:${e.env}`] || $("#view").dataset.project !== p.id) continue;
+    await loadT3m(p, e);
+    toast(`${e.label} status checked · ${hm(lc)}`);
+  }
+}
+
 async function loadT3m(p, e, refreshNow) {
   const id = "#t3m-" + e.env, box = $(id); if (!box) return;
   const overview = $("#system-" + e.env);
@@ -647,6 +662,7 @@ async function loadT3m(p, e, refreshNow) {
     return;
   }
   if ($(id) !== box || $("#view").dataset.project !== p.id) return;
+  t3mSeen[`${p.id}:${e.env}`] = d.last_check;      // shown check: t3mPoll reloads only for a newer one
   const c = d.current;
   const sch = S.scheduler.find(t => t.id === "t3monitor");
   let host = url; try { host = new URL(url).host.replace(/^www\./, ""); } catch {}
@@ -1934,6 +1950,9 @@ setInterval(async () => {          // refresh list views only when their data ch
   if (h === "/" && S.projects.length) {
     let sum; try { sum = await api("/api/t3monitor/summary"); } catch { return; }
     if (changed || JSON.stringify(sum) !== prevSum) { T3SUM = sum; viewProjects(true); }
+  } else if (/^\/p\/[^/]+(\/pl\/\d+)?$/.test(h)) {   // project page: newer health check -> reload its tiles
+    const p = proj(decodeURIComponent(h.split("/")[2])); if (p) await t3mPoll(p);
+    return;
   } else if (!changed) return;
   else if (h === "/") viewProjects();
   else if (h === "/activity") viewActivity();
