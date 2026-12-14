@@ -860,6 +860,19 @@ function pipeStepper(jobs) {
     }).join("")}</ol>`;
 }
 
+// Pipeline seen finishing in this view (was running, now success/failed): TYPO3 health check of the deployed
+// instance right away (production branch -> Production, else Staging), then show its result in the System tile.
+const pipeSeen = {};                                 // slot -> {pid, st}: last status seen per pipeline view slot
+async function pipeScan(p, pid, ref) {
+  const e = T3M_ENVS.find(x => x.env === (ref === p.production?.ref ? "production" : "staging"));
+  if (!t3mOn(p, e)) return;
+  await runProg(`t3m:${p.id}:${e.env}`, [async () => {
+    await api("/api/pipeline/scan", {project:p.id, id:Number(pid)});
+    if ($("#view").dataset.project === p.id) await loadT3m(p, e);
+  }]);
+  toast(`Pipeline #${pid} finished · ${e.label} status checked`);
+}
+
 async function loadPipeline(p, pid, slot) {
   clearTimeout(pollT[slot]);
   const box = $(`#pipe-${slot}`);
@@ -878,7 +891,10 @@ async function loadPipeline(p, pid, slot) {
         <td>${j.status === "manual" ? `<button class="btn sm" data-act="play" data-job="${Number(j.id)}" data-name="${esc(j.name)}" title="Play ${esc(j.name)}" aria-label="Play ${esc(j.name)}">${ic("play")}</button>` : ""}</td></tr>`).join("")
         || `<tr><td colspan="4" class="empty">No jobs.</td></tr>`}
       </tbody></table></div></details>`;
-    if (ACTIVE.includes(d.pipeline.status)) pollT[slot] = setTimeout(() => loadPipeline(p, pid, slot), 5000);
+    const st = d.pipeline.status, was = pipeSeen[slot]?.pid === Number(pid) ? pipeSeen[slot].st : null;
+    pipeSeen[slot] = {pid: Number(pid), st};
+    if (ACTIVE.includes(st)) pollT[slot] = setTimeout(() => loadPipeline(p, pid, slot), 5000);
+    else if (ACTIVE.includes(was) && ["success", "failed"].includes(st)) pipeScan(p, pid, d.pipeline.ref);
   } catch (e) { if (box && $(`#pipe-${slot}`)) $(`#pipe-${slot}`).innerHTML = `<p class="empty">Error: ${esc(e.message)}</p>`; }
 }
 

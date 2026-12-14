@@ -15,7 +15,7 @@ from .core import ALLOWED_HOSTS, BASE, BEHIND_PROXY, config, lock, log, now, sav
 from . import auth, db
 from .alerts import email_cfg, save_email, save_teams, send_mail, send_teams, smtp_password, teams_cfg, teams_url
 from .extensions import ext_changelog, ext_release
-from .gitlab import delete_token, find_project, gitlab, last_run_status, legacy_token_files, own_avatar, project_info, promote, require_ci, run_pipeline, run_production, save_token, search_projects, set_user, test_token, token_status
+from .gitlab import delete_token, find_project, gitlab, last_run_status, legacy_token_files, own_avatar, project_info, promote, require_ci, run_pipeline, run_production, save_token, scan_finished, search_projects, set_user, test_token, token_status
 from .t3monitor import T3M_ENVS, t3m_auth_file, t3m_auth_password, t3m_env, t3m_fetch, t3m_key, t3m_key_file, t3m_summary, t3m_view
 from .watcher import resume_mail_watches, watch_pipelines
 from .projects import add_project, export_projects, import_projects, update_monitoring, update_project
@@ -253,6 +253,15 @@ def pipeline():
 
 
 # ---------------------------------------------------------------- POST
+@app.post("/api/pipeline/scan")
+def pipeline_scan():
+    """The pipeline view saw the pipeline finish: TYPO3 health check of the deployed instance, then return it."""
+    b = body()
+    p, pid = find_project(b["project"]), int(b["id"])
+    env = scan_finished(p, gitlab(p, "GET", f"/pipelines/{pid}"))
+    return ok({"env": env, "view": t3m_view(p["id"], env) if env else None})
+
+
 @app.post("/api/login")
 def login():
     b = body()

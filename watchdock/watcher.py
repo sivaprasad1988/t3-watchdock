@@ -11,7 +11,7 @@ from .core import FINAL_STATUSES, MAIL_WATCH_POLL, MAIL_WATCH_TIMEOUT, TYPO3_API
 from .alerts import notify_event
 from .db import (kv_get, kv_set, mail_watch_add, mail_watch_done, mail_watches, typo3_announce, typo3_latest_merge,
                  typo3_seen, typo3_seen_set, user_token)
-from .gitlab import as_user, claim_scan, find_project, gitlab, run_pipeline
+from .gitlab import as_user, claim_scan, scan_done, find_project, gitlab, run_pipeline
 from .t3monitor import T3M_ENVS, t3m_cfg, t3m_fetch, t3m_key, t3m_view
 
 
@@ -106,13 +106,16 @@ def watch_pipelines():
             for pl in pls or []:
                 env = "production" if pl.get("ref") == prod_ref else "staging"
                 if pl.get("status") in ("success", "failed") and env in envs and claim_scan(pl["id"]):
-                    todo.setdefault(env, []).append(f"#{pl['id']} {pl['status']}")
-            for env, ids in todo.items():           # one check per instance, also when several pipelines finished
-                log(f"Pipeline {', '.join(ids)}: TYPO3 health check of {p['id']} ({env})")
+                    todo.setdefault(env, []).append(pl)
+            for env, done in todo.items():          # one check per instance, also when several pipelines finished
+                ids = ", ".join(f"#{x['id']} {x['status']}" for x in done)
+                log(f"Pipeline {ids}: TYPO3 health check of {p['id']} ({env})")
                 try:
                     t3m_fetch(p, env)               # alert=True: message on failure / new errors / new updates
                 except Exception:
                     pass                            # stored as last_error and already logged / notified
+                finally:
+                    scan_done(*(x["id"] for x in done))
 
 
 def latest_typo3(major):
