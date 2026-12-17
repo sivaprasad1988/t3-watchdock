@@ -9,7 +9,7 @@ import urllib.parse
 from .core import app_url, config, load, lock, log, now, save, save_config, stop_event
 from .db import kv_get, kv_set, sched_result_set, sched_results, typo3_latest
 from .alerts import notify_event
-from .security import (_passed, advisories, nginx_latest, nginx_status, php_cycles, php_status, site_advisories,
+from .security import (_passed, docker_tag, docker_tag_exists, advisories, nginx_latest, nginx_status, php_cycles, php_status, site_advisories,
                        site_packages, typo3_security_feed)
 from .extensions import _vparse
 from .versions import APACHE_BAD, ICONS, db_state, php_state, release_data, typo3_state, web_state
@@ -235,6 +235,28 @@ def _monitored_sites():
     return sites
 
 
+def _image_wait(add):
+    """Alpine images that were not on Docker Hub when the release came out: recheck on every run, one message when
+    they appear. Kept in kv 'releases' under 'image_wait'."""
+    with lock:
+        wait = (kv_get("releases") or {}).get("image_wait", [])
+    wait = wait + [w for w in add if w not in wait]
+    now_up = [w for w in wait if docker_tag_exists(w["repo"], w["tag"]) is True]
+    if not wait:
+        return
+    with lock:
+        cur = kv_get("releases") or {}
+        kv_set("releases", {**cur, "image_wait": [w for w in wait if w not in now_up]})
+    if now_up:
+        names = " · ".join(f"{w['repo']}:{w['tag']}" for w in now_up)
+        log(f"Docker image available: {names}")
+        notify_event("Docker image available: " + names,
+                     "The official Alpine images for the new releases are on Docker Hub now. Rebuild the images of "
+                     "the affected sites to roll out the update.",
+                     [(f"{w['repo']}:{w['tag']}", "available on Docker Hub") for w in now_up],
+                     app_url(), "Open T3 Watchdock")
+
+
 def task_releases():
     """New PHP releases (php.net) and nginx releases (nginx.org) on the day they come out. One message per run,
     with the sites that still run an older version. The first run only stores what is there."""
@@ -249,7 +271,8 @@ def task_releases():
         first, seen = "seen" not in old, old.get("seen", {})
         newer = lambda k: not seen.get(k) or (_vparse(cur[k]) or ((0,),))[0] > (_vparse(seen[k]) or ((0,),))[0]
         new = [] if first else [k for k in cur if newer(k)]
-        kv_set("releases", {"checked": now(), "seen": {**seen, **{k: cur[k] for k in cur if newer(k)}}})
+        kv_set("releases", {**old, "checked": now(), "seen": {**seen, **{k: cur[k] for k in cur if newer(k)}}})
+    waiting = []
     if new:
         sites, facts = _monitored_sites(), []
         for k in new:
@@ -264,13 +287,19 @@ def task_releases():
                        if (st := nginx_status(d.get("webserver"), ngx)) and st["severity"]
                        and st["state"] in (branch, "unsupported")]
                 label = f"nginx {cur[k]} ({branch})"
-            facts.append((label, (f"{_n(len(hit), 'site')} on an older version: " + ", ".join(
-                f"{p['name']} ({T3M_ENVS[env]['label']})" for p, env in hit)) if hit else "No monitored site affected"))
-            log(f"New release: {label}")
+            repo, tag = docker_tag(kind, cur[k])
+            ok = docker_tag_exists(repo, tag)
+            img = f"Docker image {repo}:{tag}: " + {True: "available", False: "not yet published", None: "not checked (Docker Hub unreachable)"}[ok]
+            if ok is not True:
+                waiting.append({"repo": repo, "tag": tag})
+            facts.append((label, ((f"{_n(len(hit), 'site')} on an older version: " + ", ".join(
+                f"{p['name']} ({T3M_ENVS[env]['label']})" for p, env in hit)) if hit else "No monitored site affected") + " · " + img))
+            log(f"New release: {label} · {img}")
         notify_event("New release: " + " · ".join(f[0] for f in facts),
                      "New PHP or nginx versions are out (php.net, nginx.org). Listed sites run an older version; "
                      "the PHP, nginx & security advisories check lists them per site.",
                      facts, app_url(), "Open T3 Watchdock")
+    _image_wait(waiting)
     if first:
         return f"{len(cur)} branches stored as baseline (messages from the next release on)"
     return " · ".join(f"{k.replace(':', ' ')} {v}" for k, v in cur.items()) + (f" · {len(new)} new" if new else "")

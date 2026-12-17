@@ -4,6 +4,7 @@ import datetime
 import email.utils
 import json
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -24,6 +25,26 @@ def _json(url, data=None):
     req = urllib.request.Request(url, data=data, headers={"User-Agent": "t3-watchdock"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read())
+
+
+DOCKER_TAG_API = "https://hub.docker.com/v2/repositories/library/{}/tags/{}"  # official images, public, no login
+
+
+def docker_tag(kind, version):
+    """Official Alpine image of a release: ('php', '8.5.14') -> ('php', '8.5.14-fpm-alpine'), ('nginx', '1.30.9') -> ('nginx', '1.30.9-alpine')."""
+    return ("php", f"{version}-fpm-alpine") if kind == "php" else ("nginx", f"{version}-alpine")
+
+
+def docker_tag_exists(repo, tag):
+    """True / False if Docker Hub has the tag (404 = not published yet); None if Docker Hub could not be asked."""
+    req = urllib.request.Request(DOCKER_TAG_API.format(repo, urllib.parse.quote(tag)), headers={"User-Agent": "t3-watchdock"})
+    try:
+        with urllib.request.urlopen(req, timeout=20):
+            return True
+    except urllib.error.HTTPError as e:
+        return False if e.code == 404 else None
+    except Exception:
+        return None
 
 
 def php_cycles():
