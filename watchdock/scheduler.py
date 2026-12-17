@@ -410,14 +410,12 @@ def task_typo3_news():
 
 
 def _affected(product, sites):
-    """Monitored instances that run this product (from the last t3monitor snapshots)."""
+    """[(site, environment)] of the monitored instances that run this product (last t3monitor snapshots)."""
     def runs(d):
         ws, db = str(d.get("webserver") or "").lower(), str(d.get("db") or "")
         return {"PHP": bool(d.get("php")), "nginx": ws.startswith("nginx"), "Apache": ws.startswith("apache"),
                 "MariaDB": "mariadb" in db.lower(), "MySQL": bool(db) and "mariadb" not in db.lower()}.get(product, False)
-    hit = [f"{p['name']} ({T3M_ENVS[env]['label']})" for p, env, d in sites if runs(d)]
-    return f"{_n(len(hit), 'monitored instance')} run{'s' if len(hit) == 1 else ''} {product}" + (
-        ": " + ", ".join(hit[:8]) + (" …" if len(hit) > 8 else "") if hit else "")
+    return [(p["name"], T3M_ENVS[env]["label"]) for p, env, d in sites if runs(d)]
 
 
 def task_upcoming():
@@ -439,18 +437,35 @@ def task_upcoming():
                             "seen": (ids + [x for x in old.get("seen", []) if x not in set(ids)])[:3000],
                             "items": [i for i in items if i["kind"] == "upcoming" or fresh(i)][:30]})
     if new:
-        sites, facts = _monitored_sites(), []
-        for i in new:
+        sites, rows, lists = _monitored_sites(), [], []
+        rank = lambda i: ADV_RANK.get(i["severity"].lower(), 9)
+        tone = lambda sev: ADV_TONE.get(sev.lower()) or {"important": "bad", "moderate": "warn"}.get(sev.lower(), "muted")
+        for i in sorted(new, key=lambda i: (rank(i), i["kind"] != "upcoming")):
             log(f"Security release notice: {i['product']} {i['title']}")
-            head = f"{i['product']} · " + ("upcoming" if i["kind"] == "upcoming" else "released") + (
-                f" · {i['severity']}" if i["severity"] else "")
-            facts.append((head, f"{i['title']}" + (f" · scheduled: {i['when']}" if i["when"] else "")
-                          + f" · {_affected(i['product'], sites)} · {i['link']}"))
-        prods = sorted({i["product"] for i in new})
-        notify_event("Security release notice: " + ", ".join(prods),
+            sub = ([f"Scheduled: {i['when']}"] if i["when"] else []) + [i["link"]]
+            rows.append([{"text": i["product"], "tag": "Upcoming" if i["kind"] == "upcoming" else "Released",
+                          "tag_tone": "warn" if i["kind"] == "upcoming" else "muted"},
+                         {"text": i["title"], "sub": " · ".join(sub)},
+                         {"text": i["severity"] or "–", "tone": tone(i["severity"]),
+                          "icon": tone(i["severity"]) if i["severity"] else None}])
+        for prod in dict.fromkeys(i["product"] for i in sorted(new, key=rank)):
+            hit = _affected(prod, sites)
+            lists.append({"title": f"{prod}: {_n(len(hit), 'monitored instance')}",
+                          "note": "Run this product (last health check)." if hit else "No monitored instance runs it.",
+                          "widths": ["40%", ""], "cols": ["Site", "Environment"], "rows": [list(r) for r in hit]})
+        bad = sum(1 for r in rows if r[2]["tone"] == "bad")
+        crit = sorted({i["product"] for i in new if i["severity"] == "CRITICAL"})
+        notify_event(("CRITICAL " if crit else "") + "Security release notice: " + ", ".join(sorted({i["product"] for i in new})),
                      "Advance notices (PHP, MySQL) come before the release; nginx, Apache and MariaDB are reported when "
                      "the release is out. Plan the update of the listed instances.",
-                     facts, new[0]["link"], "Open notice")
+                     [], new[0]["link"], "Open notice",
+                     headline=f"CRITICAL: {', '.join(crit)} security release announced" if crit
+                     else _n(len(new), "new security release notice"),
+                     stats=[("New notices", len(new), None), ("Critical / high", bad, "bad" if bad else "muted"),
+                            ("Upcoming", sum(i["kind"] == "upcoming" for i in new),
+                             "warn" if any(i["kind"] == "upcoming" for i in new) else "muted")],
+                     sections=[{"title": "Notices", "widths": ["16%", "", "16%"], "cols": ["Product", "Notice", "Severity"],
+                                "rows": rows}] + lists)
     err = (" · not available: " + ", ".join(errors)) if errors else ""
     return f"{len(items)} items · {len(new)} new{err}"
 
