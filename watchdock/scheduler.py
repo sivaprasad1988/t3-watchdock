@@ -16,6 +16,7 @@ from .versions import APACHE_BAD, ICONS, db_state, php_state, release_data, typo
 from .t3monitor import T3M_ENVS, _n, _upd_text, t3m_advisories, t3m_cfg, t3m_fetch, t3m_history_file, t3m_key
 from .watcher import check_typo3
 from .updates import send_update_commands
+from .upcoming import SOURCES, collect as upcoming_collect
 
 
 # ---------------------------------------------------------------- scheduler
@@ -408,6 +409,52 @@ def task_typo3_news():
     return f"{_n(len(items), 'announcement')} · {len(new)} new" + (f" · latest: {items[0]['title'][:120]}")
 
 
+def _affected(product, sites):
+    """Monitored instances that run this product (from the last t3monitor snapshots)."""
+    def runs(d):
+        ws, db = str(d.get("webserver") or "").lower(), str(d.get("db") or "")
+        return {"PHP": bool(d.get("php")), "nginx": ws.startswith("nginx"), "Apache": ws.startswith("apache"),
+                "MariaDB": "mariadb" in db.lower(), "MySQL": bool(db) and "mariadb" not in db.lower()}.get(product, False)
+    hit = [f"{p['name']} ({T3M_ENVS[env]['label']})" for p, env, d in sites if runs(d)]
+    return f"{_n(len(hit), 'monitored instance')} run{'s' if len(hit) == 1 else ''} {product}" + (
+        ": " + ", ".join(hit[:8]) + (" …" if len(hit) > 8 else "") if hit else "")
+
+
+def task_upcoming():
+    """Security release notices: advance notices (PHP news entry, Oracle MySQL CPU calendar) and security releases
+    of nginx, Apache httpd and MariaDB at release time. One message per run, only for items not seen before.
+    Per source the first successful run is a baseline: only items of the last 3 days are announced then."""
+    items, errors = upcoming_collect()
+    if len(errors) == len(SOURCES):
+        raise RuntimeError("No source available: " + "; ".join(f"{k}: {v}" for k, v in errors.items()))
+    ok = set(SOURCES) - set(errors)
+    today = datetime.date.today()
+    fresh = lambda i: bool(i["date"]) and (today - datetime.date.fromisoformat(i["date"])).days <= 3
+    with lock:
+        old = kv_get("upcoming") or {}
+        based, seen = set(old.get("based", [])), set(old.get("seen", []))
+        new = [i for i in items if i["id"] not in seen and (i["source"] in based or fresh(i))]
+        ids = [i["id"] for i in items]
+        kv_set("upcoming", {"checked": now(), "based": sorted(based | ok), "errors": errors,
+                            "seen": (ids + [x for x in old.get("seen", []) if x not in set(ids)])[:3000],
+                            "items": [i for i in items if i["kind"] == "upcoming" or fresh(i)][:30]})
+    if new:
+        sites, facts = _monitored_sites(), []
+        for i in new:
+            log(f"Security release notice: {i['product']} {i['title']}")
+            head = f"{i['product']} · " + ("upcoming" if i["kind"] == "upcoming" else "released") + (
+                f" · {i['severity']}" if i["severity"] else "")
+            facts.append((head, f"{i['title']}" + (f" · scheduled: {i['when']}" if i["when"] else "")
+                          + f" · {_affected(i['product'], sites)} · {i['link']}"))
+        prods = sorted({i["product"] for i in new})
+        notify_event("Security release notice: " + ", ".join(prods),
+                     "Advance notices (PHP, MySQL) come before the release; nginx, Apache and MariaDB are reported when "
+                     "the release is out. Plan the update of the listed instances.",
+                     facts, new[0]["link"], "Open notice")
+    err = (" · not available: " + ", ".join(errors)) if errors else ""
+    return f"{len(items)} items · {len(new)} new{err}"
+
+
 TASKS = {
     "typo3_release": {"name": "TYPO3 release check", "run": task_typo3_release, "legacy": "check_interval_hours",
                       "description": "Checks get.typo3.org for new TYPO3 releases; on a new version the update "
@@ -435,6 +482,12 @@ TASKS = {
                    "description": "Reads the TYPO3 security feed (news.typo3.com): core and extension advisories and "
                                   "public service announcements such as security release pre-announcements. "
                                   "Messages only for new entries; the list is on the Activity page."},
+    "upcoming_releases": {"name": "Upcoming security releases", "run": task_upcoming, "legacy": "upcoming_interval_hours",
+                          "defaults": {"hours": 1.0},
+                          "description": "Security release notices: PHP advance notice (php.net news) and the Oracle MySQL "
+                                         "Critical Patch Update calendar before the release; nginx, Apache httpd and MariaDB "
+                                         "when a release is out. One message per run for new items, with the monitored "
+                                         "instances that run the product."},
 }
 
 

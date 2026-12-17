@@ -192,10 +192,11 @@ Page *Scheduler* (top menu) lists the automatic tasks:
 | PHP & nginx releases | New PHP (php.net) and nginx (nginx.org) releases; one message per new version with the sites still on an older one |
 | PHP, nginx & security advisories | For every instance with t3monitor data: PHP version against support dates and the newest release (end of life, newer patch release), nginx against the current mainline/stable release, TYPO3 core and public extensions against known security advisories; one message per run, only for new findings |
 | TYPO3 security announcements | Reads the TYPO3 security feed (`news.typo3.com/security/rss-security`): core and extension advisories and public service announcements (e.g. security release pre-announcements). The first run stores the current entries; afterwards one message per run for new entries. The latest entries are listed on the *Activity* page |
+| Upcoming security releases | Advance notice of security releases: PHP (news entry on `php.net`, e.g. "Upcoming Critical PHP Security Release") and the Oracle MySQL Critical Patch Update calendar (third Tuesday of Jan/Apr/Jul/Oct, announcement the Thursday before). nginx, Apache httpd and MariaDB publish no advance notice, so they are reported when the release is out. Per source the first run is a baseline (only items of the last 3 days are announced); then one message per run for new items, with the monitored instances running the product |
 
 - Per task: on/off, *Every N hours* (0.25–168) or *Daily at a fixed time* on chosen weekdays; shows last run, result and next run; **▶ Run now**.
 - Tasks run only while the launcher runs (checked every 30 s). A run missed while it was off starts right after the next start.
-- Default until a schedule is saved: every 6 h (or the old `check_interval_hours` / `t3monitor_interval_hours`); PHP, nginx & security advisories: daily at 07:00; TYPO3 security announcements and PHP & nginx releases: every 3 h.
+- Default until a schedule is saved: every 6 h (or the old `check_interval_hours` / `t3monitor_interval_hours`); PHP, nginx & security advisories: daily at 07:00; TYPO3 security announcements and PHP & nginx releases: every 3 h; upcoming security releases: every 1 h.
 - `python3 app.py --no-watch` pauses the TYPO3 release check (shown as *paused*).
 
 ## TYPO3 status (t3monitor)
