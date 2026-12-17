@@ -410,12 +410,23 @@ def task_typo3_news():
 
 
 def _affected(product, sites):
-    """[(site, environment)] of the monitored instances that run this product (last t3monitor snapshots)."""
+    """[(site, environment, version)] of the monitored instances that run this product (last t3monitor snapshots)."""
     def runs(d):
         ws, db = str(d.get("webserver") or "").lower(), str(d.get("db") or "")
-        return {"PHP": bool(d.get("php")), "nginx": ws.startswith("nginx"), "Apache": ws.startswith("apache"),
-                "MariaDB": "mariadb" in db.lower(), "MySQL": bool(db) and "mariadb" not in db.lower()}.get(product, False)
-    return [(p["name"], T3M_ENVS[env]["label"]) for p, env, d in sites if runs(d)]
+        return {"PHP": d.get("php"), "nginx": ws.startswith("nginx") and d.get("webserver"),
+                "Apache": ws.startswith("apache") and d.get("webserver"),
+                "MariaDB": "mariadb" in db.lower() and db, "MySQL": db and "mariadb" not in db.lower() and db}.get(product)
+    return [(p["name"], T3M_ENVS[env]["label"], str(v)[:40]) for p, env, d in sites if (v := runs(d))]
+
+
+def _by_site(hit):
+    """One row per site: its environments and distinct versions (26 instances read as about 14 sites)."""
+    g = {}
+    for name, env, ver in hit:
+        e = g.setdefault(name, ([], []))
+        e[0].append(env)
+        e[1].append(ver)
+    return [[n, ", ".join(e), ", ".join(dict.fromkeys(v))] for n, (e, v) in g.items()]
 
 
 def task_upcoming():
@@ -450,9 +461,10 @@ def task_upcoming():
                           "icon": tone(i["severity"]) if i["severity"] else None}])
         for prod in dict.fromkeys(i["product"] for i in sorted(new, key=rank)):
             hit = _affected(prod, sites)
-            lists.append({"title": f"{prod}: {_n(len(hit), 'monitored instance')}",
-                          "note": "Run this product (last health check)." if hit else "No monitored instance runs it.",
-                          "widths": ["40%", ""], "cols": ["Site", "Environment"], "rows": [list(r) for r in hit]})
+            grp = _by_site(hit)
+            lists.append({"title": f"{prod}: {_n(len(grp), 'site')} ({_n(len(hit), 'instance')})",
+                          "note": "Version as of the last health check." if hit else "No monitored instance runs it.",
+                          "widths": ["34%", "30%", ""], "cols": ["Site", "Environments", "Version"], "rows": grp})
         bad = sum(1 for r in rows if r[2]["tone"] == "bad")
         crit = sorted({i["product"] for i in new if i["severity"] == "CRITICAL"})
         notify_event(("CRITICAL " if crit else "") + "Security release notice: " + ", ".join(sorted({i["product"] for i in new})),
