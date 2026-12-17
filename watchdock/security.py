@@ -11,7 +11,8 @@ import xml.etree.ElementTree as ET
 from .extensions import _vparse, constraint_ok
 
 PHP_EOL_API = "https://endoflife.date/api/php.json"             # per branch: latest, support (active), eol
-PHP_RELEASES_API = "https://www.php.net/releases/index.php?json&max=1&version={}"  # newest release of one branch
+PHP_RELEASES_API = "https://www.php.net/releases/index.php?json&max=1&version={}"  # newest release of one branch (cached, can be hours behind)
+PHP_ACTIVE_API = "https://www.php.net/releases/active.php"  # newest release of every supported branch, current on release day
 NGINX_DOWNLOAD = "https://nginx.org/en/download.html"           # current mainline and stable version
 ADVISORY_API = "https://packagist.org/api/security-advisories/"  # FriendsOfPHP + GitHub advisories per package
 ADVISORY_BATCH = 100                                            # packages per request
@@ -34,11 +35,18 @@ def php_cycles():
     except Exception as e:
         raise RuntimeError(f"PHP release data (endoflife.date) not available: {e}") from None
     today = datetime.date.today().isoformat()
+    try:
+        active = {b: i for m in _json(PHP_ACTIVE_API).values() for b, i in m.items()}
+    except Exception:
+        active = {}
     for k, c in cycles.items():
         if _passed(c.get("eol"), today):
             continue
         try:
-            ver, info = next(iter(_json(PHP_RELEASES_API.format(k)).items()))
+            if k in active and active[k].get("version"):
+                ver, info = active[k]["version"], active[k]
+            else:
+                ver, info = next(iter(_json(PHP_RELEASES_API.format(k)).items()))
         except Exception:
             continue  # php.net unavailable: keep the endoflife.date value
         if _vparse(ver) and (not _vparse(c.get("latest")) or _vparse(ver)[0] >= _vparse(c["latest"])[0]):
