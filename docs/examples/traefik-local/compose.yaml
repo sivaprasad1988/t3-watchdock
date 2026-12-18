@@ -1,0 +1,40 @@
+# Optional: local HTTPS in front of the app with Traefik + an mkcert certificate (hostname watchdock.local).
+# Use together with the main file, from the repository root:
+#   docker compose -f compose.yaml -f docs/examples/traefik-local/compose.yaml up -d --build
+# Needs in .env: WATCHDOCK_PUBLIC_URL=https://watchdock.local and WATCHDOCK_BEHIND_PROXY=1.
+# Own hostname: copy dynamic/ elsewhere, change the host and certificate names, set WATCHDOCK_TRAEFIK_DYNAMIC=<that folder> in .env.
+# Setup of the certificate: see README "Local hostname with HTTPS" (certs/ folder). Host rules: dynamic/dynamic.yml.
+services:
+  watchdock:
+    ports: !reset []              # only the proxy publishes ports (it serves http://127.0.0.1:8787 as well)
+
+  proxy:                        # Traefik: the only container with published ports (HTTPS, timeouts, limits)
+    image: traefik:v3.7.13
+    container_name: t3-watchdock-proxy
+    restart: unless-stopped
+    command:
+      - --global.sendanonymoususage=false
+      - --global.checknewversion=false
+      - --providers.file.directory=/etc/traefik/dynamic
+      - --providers.file.watch=true
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.local.address=:8787
+      - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=30s
+      - --entrypoints.websecure.transport.respondingTimeouts.writeTimeout=300s
+      - --entrypoints.websecure.transport.respondingTimeouts.idleTimeout=180s
+      - --entrypoints.local.transport.respondingTimeouts.readTimeout=30s
+      - --entrypoints.local.transport.respondingTimeouts.writeTimeout=300s
+      - --entrypoints.local.transport.respondingTimeouts.idleTimeout=180s
+      - --entrypoints.web.http.aliasheadersstrategy=delete
+      - --entrypoints.websecure.http.aliasheadersstrategy=delete
+      - --entrypoints.local.http.aliasheadersstrategy=delete
+      - --log.level=WARN
+    ports:
+      - "127.0.0.1:8787:8787"   # http://127.0.0.1:8787
+      - "127.0.0.1:80:80"       # http://watchdock.local -> redirects to https
+      - "127.0.0.1:443:443"     # https://watchdock.local (needs /etc/hosts entry + mkcert cert in ./certs)
+    volumes:
+      - ${WATCHDOCK_TRAEFIK_DYNAMIC:-./docs/examples/traefik-local/dynamic}:/etc/traefik/dynamic:ro
+      - ./certs:/certs:ro
+    depends_on: [watchdock]

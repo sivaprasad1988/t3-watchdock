@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-from .core import DATA, app_url, SEVERITY, T3M_DIR, T3M_KEEP, T3M_REPORTS, config, load, lock, log, now, save, write_secret
+from .core import DATA, LOCAL_VENDORS, app_url, SEVERITY, T3M_DIR, T3M_KEEP, T3M_REPORTS, config, load, lock, log, now, save, write_secret
 from .alerts import notify_event
 from .extensions import t3m_add_updates
 
@@ -88,7 +88,7 @@ def _plain(s, limit=400):
 
 def t3m_is_local(composer, version):
     """Project's own extensions: own composer vendor or a dev branch (e.g. dev-main)."""
-    vendors = config().get("t3monitor_local_vendors", ["gingco"])
+    vendors = config().get("t3monitor_local_vendors", LOCAL_VENDORS)
     return composer.split("/")[0] in vendors or version.startswith("dev-")
 
 
@@ -173,7 +173,7 @@ def t3m_changes(old, new):
 def t3m_update_rows(snaps):
     """Update history: one row per TYPO3 / extension version change between consecutive snapshots (newest first).
     Own-vendor extensions (t3monitor_local_vendors) are left out; dev branches (e.g. dev-main) are kept."""
-    vendors = config().get("t3monitor_local_vendors", ["gingco"])
+    vendors = config().get("t3monitor_local_vendors", LOCAL_VENDORS)
     def exts(d):
         return {k: v for k, v in d.get("extensions", {}).items() if v.get("composer", "").split("/")[0] not in vendors}
     order = {"updated": 0, "added": 1, "removed": 2}

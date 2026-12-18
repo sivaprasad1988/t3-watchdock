@@ -1,0 +1,32 @@
+Hi,
+
+A quick rundown of what you need to host T3 Watchdock:
+
+What it is
+A small web app (Flask with Gunicorn, data in SQLite). It monitors our TYPO3 projects and sends notifications by email or Teams.
+
+How it runs
+- Docker Compose, one container (service "watchdock"). It speaks plain HTTP on port 8787, published on 127.0.0.1 only. TLS and the public name come from a reverse proxy in front (nginx example: docs/examples/nginx/watchdock.conf).
+- All configuration is in a ".env" file (template: .env.example). Required: WATCHDOCK_SECRET_KEY, plus WATCHDOCK_PUBLIC_URL and WATCHDOCK_BEHIND_PROXY=1 behind the proxy. The proxy must overwrite X-Forwarded-Proto / X-Forwarded-For.
+- Install: cp .env.example .env, edit it, then: docker compose up -d --build
+- The app code is baked into the image, so after changes we need: docker compose up -d --build
+- The container runs as an unprivileged user and has a Docker health check.
+- Exactly one Gunicorn worker runs. That matters because the scheduled tasks run inside it. Do not scale it.
+- The time zone is Europe/Berlin.
+
+Data and backup
+- Everything important lives in the Docker volume "watchdock-data" (mounted as /data). Never run "docker compose down -v".
+- The database is watchdock.db. Back it up with SQLite's backup function rather than a plain file copy. The commands are in the handbook, section 9.
+- Back up the volume files, the .env file and keep WATCHDOCK_SECRET_KEY separately (password vault). Without the key the stored GitLab tokens are unusable.
+
+Login and address
+- The app has its own login. Users are created from the command line (or the first one from .env at start): docker compose exec watchdock bin/t3-watchdock add-user NAME
+- The public address is set with WATCHDOCK_PUBLIC_URL (or in Settings under "Address"). It must match the proxy host name, otherwise the app rejects requests.
+
+Resources
+In operation the app used about 122 MiB of RAM (measured on Docker Desktop, not yet on a Linux server).
+
+To clarify
+Whether outbound internet access is needed and through which proxy. The app calls php.net, nginx.org, Docker Hub and the GitLab instance(s) of the configured projects. The full list is in the handbook, section 3.3.
+
+Details: docs/Hosting-and-Operations.en.txt (English) and docs/Hosting-und-Betrieb.de.md (German). Statements there are marked VERIFIED or ASSUMPTION; the reverse proxy and restore steps were not tested on a server.

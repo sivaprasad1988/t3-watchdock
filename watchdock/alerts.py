@@ -8,12 +8,24 @@ import urllib.error
 import urllib.request
 from email.message import EmailMessage
 
-from .core import SMTP_PASSWORD_FILE, TEAMS_FILE, config, lock, log, save_config, write_secret
+from .core import SMTP_PASSWORD_FILE, TEAMS_FILE, config, env, env_bool, lock, log, save_config, write_secret
 
 
 # ---------------------------------------------------------------- email
+def _env_email():
+    """Default email settings from WATCHDOCK_SMTP_* (used until email settings are saved in the UI)."""
+    host = env("WATCHDOCK_SMTP_HOST")
+    if not host:
+        return {}
+    sec = env("WATCHDOCK_SMTP_SECURITY", "starttls")
+    return {"enabled": env_bool("WATCHDOCK_SMTP_ENABLED", True), "host": host, "security": sec,
+            "port": int(env("WATCHDOCK_SMTP_PORT") or (465 if sec == "ssl" else 587)),
+            "user": env("WATCHDOCK_SMTP_USER"), "from": env("WATCHDOCK_SMTP_FROM"),
+            "to": [a for a in re.split(r"[,;\s]+", env("WATCHDOCK_SMTP_TO")) if a]}
+
+
 def email_cfg():
-    e = config().get("email") or {}
+    e = config().get("email") or _env_email()
     return {"enabled": bool(e.get("enabled")), "host": e.get("host", ""), "port": int(e.get("port") or 587),
             "security": e.get("security", "starttls"), "user": e.get("user", ""),
             "from": e.get("from", ""), "to": e.get("to", [])}
@@ -22,7 +34,7 @@ def email_cfg():
 def smtp_password():
     if SMTP_PASSWORD_FILE.exists():
         return SMTP_PASSWORD_FILE.read_text(encoding="utf-8").strip()
-    return ""
+    return env("WATCHDOCK_SMTP_PASSWORD")      # default until a password is saved in the UI
 
 
 def save_email(b):
@@ -74,11 +86,14 @@ def send_mail(subject, text, cfg=None, html_body=None):
 
 # ---------------------------------------------------------------- Microsoft Teams
 def teams_url():
-    return TEAMS_FILE.read_text(encoding="utf-8").strip() if TEAMS_FILE.exists() else ""
+    return TEAMS_FILE.read_text(encoding="utf-8").strip() if TEAMS_FILE.exists() else env("WATCHDOCK_TEAMS_WEBHOOK_URL")
 
 
 def teams_cfg():
-    return {"enabled": bool((config().get("teams") or {}).get("enabled"))}
+    t = config().get("teams")
+    if t is None:                              # not saved in the UI yet: on if the env webhook is set
+        return {"enabled": bool(env("WATCHDOCK_TEAMS_WEBHOOK_URL")) and env_bool("WATCHDOCK_TEAMS_ENABLED", True)}
+    return {"enabled": bool(t.get("enabled"))}
 
 
 def save_teams(b):

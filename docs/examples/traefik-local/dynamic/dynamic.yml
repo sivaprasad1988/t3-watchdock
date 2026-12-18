@@ -4,13 +4,13 @@ http:
   routers:
     https:
       entryPoints: [websecure]
-      rule: Host(`local-gitlabrunner.local`)
+      rule: Host(`watchdock.local`)
       tls: {}
       service: launcher
       middlewares: [ratelimit, bodylimit, headers]
-    to-https:                                   # http://local-gitlabrunner.local -> https
+    to-https:                                   # http://watchdock.local -> https
       entryPoints: [web]
-      rule: Host(`local-gitlabrunner.local`)
+      rule: Host(`watchdock.local`)
       service: launcher
       middlewares: [to-https]
     local:                                      # http://127.0.0.1:8787 / http://localhost:8787 (plain, loopback only)
@@ -36,9 +36,9 @@ http:
     launcher:
       loadBalancer:
         servers:
-          - url: http://launcher:8787
+          - url: http://watchdock:8787
 
 tls:
   certificates:                                 # mkcert certificate, see README "Local hostname with HTTPS"
-    - certFile: /certs/local-gitlabrunner.local.pem
-      keyFile: /certs/local-gitlabrunner.local-key.pem
+    - certFile: /certs/watchdock.local.pem
+      keyFile: /certs/watchdock.local-key.pem

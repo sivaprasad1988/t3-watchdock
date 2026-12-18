@@ -7,7 +7,7 @@ instance and stable when a project is re-created.
 
 Switched on on the Plugins page; settings:
 
-    "plugins": {"gingco_patchday": {"button": true}}     # button: "Patchday" button on the project page
+    "plugins": {"patchday": {"button": true}}     # button: "Patchday" button on the project page
 """
 import re
 import urllib.parse
@@ -87,7 +87,7 @@ def projects(q):
 
 def settings(q):
     """Options of the plugin for the web UI."""
-    return {"button": enabled().get("gingco_patchday", {}).get("button") is True}
+    return {"button": enabled().get("patchday", {}).get("button") is True}
 
 
 GET = {"data": data, "projects": projects, "settings": settings}

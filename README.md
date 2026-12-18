@@ -1,15 +1,5 @@
 # T3 Watchdock
 
-> **Repo renamed** (was `gitlab-launcher`). If you cloned the old name, migrate once:
-> ```bash
-> docker compose down                                                          # stop old 'gitlab-launcher' container (name changed)
-> git remote set-url origin git@github.com:sivaprasad1988/t3-watchdock.git     # point at new repo name
-> git pull                                                                     # latest main
-> docker compose up -d --build                                                 # rebuild, container is now 't3-watchdock'
-> ```
-> Optional, cosmetic: `cd .. && mv gitlab-launcher t3-watchdock && cd t3-watchdock`.
-> Your `config.json`, `state.json` and key files are local and gitignored — untouched by the rename. Since the database switch, the first start imports `config.json` and `state.json` into `watchdock.db` (see *Configuration*).
-
 Small self-hosted web app to start GitLab pipelines, watch their jobs and play manual jobs — plus:
 
 - a **TYPO3 release watcher** that starts the staging pipelines automatically when a new TYPO3 version is published,
@@ -17,14 +7,14 @@ Small self-hosted web app to start GitLab pipelines, watch their jobs and play m
 - **TYPO3 status per project** (version, extensions, status checks and their history) read via the t3monitor extension,
 - a **Scheduler** page to set when the automatic checks run.
 
-Python web app ([Flask](https://flask.palletsprojects.com), served by [Gunicorn](https://gunicorn.org); `requirements.txt`). Uses the `openssl` command for t3monitor (built into macOS and the Docker image). Runs on `127.0.0.1` only.
+Python web app ([Flask](https://flask.palletsprojects.com), served by [Gunicorn](https://gunicorn.org); `requirements.txt`). Uses the `openssl` command for t3monitor (built into macOS and the Docker image). Listens on `127.0.0.1` by default; for other hosts put your own reverse proxy in front.
 
 ## Features
 
 - **Login** — named user accounts, managed on the command line (`bin/t3-watchdock add-user NAME`); every page and API call needs a session (see *Login*)
 - **GitLab token per user** — only signed-in people use GitLab: everyone saves their own token in *Profile*, so GitLab shows who did what; automatic TYPO3 updates run with the token of the project's responsible person; no shared token; all tokens stored encrypted (see *GitLab tokens*)
 - **Project list** — GitLab projects (path + branch) managed in the UI, stored in the SQLite database `watchdock.db`
-- **Project form pre-fill** — new projects start with defaults (staging/production, `build:main`, TYPO3 13, `TARGET_TASK_NAME=shup01`); branch, production branch and TYPO3 major are select boxes; when GitLab is reachable, project path search plus name, branches, manual jobs (CI lint) and TYPO3 major are read from GitLab
+- **Project form pre-fill** — new projects start with defaults (staging/production, `build:main`, TYPO3 13, `TARGET_TASK_NAME` from `WATCHDOCK_DEFAULT_TASK` (empty by default)); branch, production branch and TYPO3 major are select boxes; when GitLab is reachable, project path search plus name, branches, manual jobs (CI lint) and TYPO3 major are read from GitLab
 - **Export / import projects** — *Settings → Export / import projects* writes all projects including their t3monitor keys and Basic auth passwords to one JSON file and reads such a file again (existing projects are skipped unless *Overwrite* is ticked). The GitLab token, Teams webhook URL and SMTP password are never exported
 - **Run pipelines** — the project page has one card for staging and one for production, each with its own ▶ button (*Run staging*, *Run production*) and its latest pipeline; plus the "TYPO3 update" run (header icon), each with its own CI variables
 - **Run all** — ▶ on the Projects page starts the normal (non-production) pipeline of every project with CI/CD at once (one confirmation, failures reported per project)
@@ -69,33 +59,61 @@ Python web app ([Flask](https://flask.palletsprojects.com), served by [Gunicorn]
 
 ## Quick start
 
+Two ways to run T3 Watchdock. Docker is recommended (one container, configured only by environment variables).
+
+### A) Docker (recommended)
+
+1. **Get the code and build the image**
+
+   ```bash
+   git clone <repository-url>
+   cd t3-watchdock
+   cp .env.example .env                 # compose reads this file, so create it first
+   docker compose build
+   ```
+
+2. **Create the key and configure**
+
+   ```bash
+   docker run --rm t3-watchdock python app.py gen-secret-key     # prints a key
+   ```
+
+   Edit `.env` and set at least:
+   - `WATCHDOCK_SECRET_KEY` — the key printed above. Keep it safe and unchanged: a new key makes stored GitLab tokens unreadable.
+   - `WATCHDOCK_ADMIN_USER` and `WATCHDOCK_ADMIN_PASSWORD` — first login, password 12+ characters.
+   - Optional: `WATCHDOCK_GITLAB_URL` (default `https://gitlab.com`), `WATCHDOCK_PUBLIC_URL`, SMTP / Teams. All variables are listed with comments in [`.env.example`](.env.example).
+
+3. **Start**
+
+   ```bash
+   docker compose up -d
+   docker compose logs -f        # check: no "Initial user not created" line
+   ```
+
+4. **First steps in the browser**
+   1. Open <http://127.0.0.1:8787> and sign in with the admin user from `.env`.
+   2. *Profile → GitLab token*: save your own GitLab personal access token (`api` scope). Every user has their own token; it is not an environment value.
+   3. Add projects (UI), or import a JSON export (*Settings → Export / import projects*). Start from `config.example.json` if you want to see the layout.
+   4. More users: `docker compose exec watchdock bin/t3-watchdock add-user NAME`.
+
+5. **Later:** `docker compose up -d --build` after code changes. Optional HTTPS with your own hostname: see *Deploy with Docker*. Optional features: see *Plugins*.
+
+A password under 12 characters is refused: the app starts, logs `Initial user not created`, and no account exists.
+
+### B) Without Docker (runs only while the terminal is open)
+
 ```bash
-git clone git@github.com:sivaprasad1988/t3-watchdock.git
+git clone <repository-url>
 cd t3-watchdock
-cp config.example.json config.json   # optional — imported into watchdock.db on first start; projects can also be added in the UI
-# once: key that encrypts the GitLab tokens, outside the data folder (Docker reads it as a secret, see "GitLab tokens")
-python3 -c "import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())" > ~/.t3-watchdock-secret-key && chmod 600 ~/.t3-watchdock-secret-key
-docker compose up -d --build         # runs permanently, see "Run with Docker"
-```
-
-Create a login first (without an account nobody can sign in):
-
-```bash
-bin/t3-watchdock add-user NAME                                # asks for the password twice
-docker compose exec launcher bin/t3-watchdock add-user NAME   # same in Docker
-```
-
-Open <http://127.0.0.1:8787>, sign in, save your GitLab token in *Profile → GitLab token*, add projects. For automatic TYPO3 updates, set a responsible person per project (*Edit project → Basics*).
-
-Without Docker (runs only while the terminal is open):
-
-```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # once
-.venv/bin/python app.py               # with TYPO3 watcher (Gunicorn on http://127.0.0.1:8787)
-.venv/bin/python app.py --no-watch    # TYPO3 release check paused (Scheduler)
+.venv/bin/python app.py add-user NAME      # asks for a password (12+ characters)
+.venv/bin/python app.py                    # Gunicorn on http://127.0.0.1:8787, with the TYPO3 watcher
 ```
 
-`config …` and the account commands need no packages; plain `python3 app.py config get` works without the venv.
+- `--no-watch` after `app.py` starts with the TYPO3 release check paused (Scheduler).
+- No key variable needed: the first start creates a secret key in `~/.t3-watchdock-secret-key` (mode 600). Back it up; without it stored GitLab tokens cannot be read.
+- Then continue with step 4 above (sign in, save your GitLab token, add projects).
+- `config …` and the account commands need no packages: plain `python3 app.py config get` works without the venv.
 
 ### App server (Gunicorn)
 
@@ -108,7 +126,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # once
 
 ## Login
 
-Every page and every API call needs a signed-in session; without one, pages redirect to `/login` and API calls answer `401`. Accounts are created only on the command line, never in the browser.
+Every page and every API call needs a signed-in session; without one, pages redirect to `/login` and API calls answer `401`. Accounts are created on the command line (never in the browser), plus one first admin from `WATCHDOCK_ADMIN_USER` / `_PASSWORD` at start.
 
 ```bash
 bin/t3-watchdock add-user NAME        # new account, asks for the password twice
@@ -120,7 +138,7 @@ bin/t3-watchdock gen-secret-key       # print a new key for WATCHDOCK_SECRET_KEY
 ```
 
 - **`bin/t3-watchdock`** without a command lists all commands. `bin/t3-watchdock start [--no-watch]` starts the app (same as `python3 app.py`); `config …` and the account commands work as with `app.py`. Works from any directory and through a symlink. When T3 Watchdock is installed with Composer, it is available as `vendor/bin/t3-watchdock` (needs `"bin": ["bin/t3-watchdock"]` in a `composer.json`; this repository has none yet).
-- **Docker:** `docker compose exec launcher bin/t3-watchdock add-user NAME`.
+- **Docker:** `docker compose exec watchdock bin/t3-watchdock add-user NAME`.
 - **Names:** 1–64 characters, letters, digits and `. _ @ -`. **Passwords:** at least 12 characters.
 - **Sessions:** 12 hours from sign-in (no extension on activity). *Sign out NAME* in the header ends the session.
 - **Account lock:** 3 failed logins in a row lock the account; also the correct password is then refused. Only `unlock-user NAME` or `set-password NAME` on the command line unlock it. A successful login resets the count. Lock and unlock are written to the log.
@@ -128,7 +146,7 @@ bin/t3-watchdock gen-secret-key       # print a new key for WATCHDOCK_SECRET_KEY
 - **Profile** (user icon in the header, `#/profile`): your GitLab picture (with your own token stored), full name and email (optional, stored with the account; login name read-only), *Appearance* (theme and style, saved per browser), your own GitLab token (see *GitLab tokens*), and change your own password in the browser. Needs the current password; your other sessions are signed out, the current one stays. A wrong current password counts as a failed login (3 lock the account).
 - A locked account is also signed out everywhere.
 - Logins and logouts are written to the log (*Activity*) with the user name.
-- **After updating** an existing instance: the database gets the `users` and `sessions` tables automatically on start, but no account. Run `add-user` once, otherwise nobody can sign in (also not the Patchday browser extension, which uses the signed-in Watchdock tab). Since the per-user GitLab tokens (schema version 6): create the secret key first (see *Quick start*), let every user save their own token in *Profile*, and set a responsible person on every project with TYPO3 auto-update. Schema version 7 removes the shared service token and the admin flag again.
+- **After updating** an existing instance: the database gets the `users` and `sessions` tables automatically on start, but no account. Run `add-user` once, otherwise nobody can sign in. Since the per-user GitLab tokens (schema version 6): create the secret key first (see *Quick start*), let every user save their own token in *Profile*, and set a responsible person on every project with TYPO3 auto-update. Schema version 7 removes the shared service token and the admin flag again.
 
 ## Configuration
 
@@ -140,9 +158,9 @@ Projects and settings are stored in the SQLite database `watchdock.db` (gitignor
 
 ```bash
 python3 app.py config get                     # all settings
-python3 app.py config set plugins '{"gingco_patchday": {}}'
+python3 app.py config set plugins '{"example": {}}'
 python3 app.py config unset plugins
-docker compose exec launcher python app.py config get    # same in Docker
+docker compose exec watchdock python app.py config get    # same in Docker
 ```
 
 
@@ -171,7 +189,7 @@ docker compose exec launcher python app.py config get    # same in Docker
 | `projects[].t3monitor_staging.url` / `.auth_user` | Same for the staging instance; key in `<project-id>.t3monitor-staging-key`, password in `<project-id>.t3monitor-staging-auth` |
 | `teams.enabled` | Send Teams messages for TYPO3 auto-trigger runs; webhook URL is stored in `.teams-webhook` |
 | `t3monitor_interval_hours` | Old setting: default interval of the TYPO3 health check until a schedule is saved |
-| `t3monitor_local_vendors` | Composer vendors of own extensions, hidden and not tracked in history (default `["gingco"]`; `dev-*` versions also count as local) |
+| `t3monitor_local_vendors` | Composer vendors of own extensions, hidden and not tracked in history (default none, or `WATCHDOCK_LOCAL_VENDORS`; `dev-*` versions also count as local) |
 | `email.enabled` | Send email notifications for TYPO3 auto-trigger runs |
 | `email.host` / `email.port` / `email.security` | SMTP server; security `starttls`, `ssl` or `none` |
 | `email.user` | SMTP login (empty = no login); password is stored in `.smtp-password` |
@@ -256,67 +274,57 @@ In the project form, the production branch is pre-filled from GitLab (`productio
 - **Upgrade** — a former shared `.gitlab-token` (app folder or `~/.gitlab-token`) is no longer read; on start the log names it so it can be deleted.
 - **Docker upgrade** — create `~/.t3-watchdock-secret-key` first (command in *Quick start*) — the container reads it as a Docker secret.
 
-## Run with Docker (always on)
+## Deploy with Docker
 
-The container restarts automatically (`restart: unless-stopped`), also after a reboot as long as Docker Desktop starts at login (*Docker Desktop → Settings → General → Start Docker Desktop when you sign in*).
+One image, configured **only through environment variables** (full list with comments: [`.env.example`](.env.example)). Data lives in the volume `/data`; the app speaks plain HTTP on port `8787`, TLS and the public hostname are done by your reverse proxy ([nginx example](docs/examples/nginx/watchdock.conf)).
 
 ```bash
+cp .env.example .env     # set WATCHDOCK_SECRET_KEY (docker run --rm t3-watchdock python app.py gen-secret-key),
+                         # WATCHDOCK_ADMIN_USER / _PASSWORD, WATCHDOCK_PUBLIC_URL, SMTP / Teams if wanted
 docker compose up -d --build
 ```
 
-Two containers:
+Without compose:
 
-- **`t3-watchdock-proxy`** ([Traefik](https://traefik.io) `v3.7.13`, own container, separate from other projects' Traefik): the only part with published ports. HTTPS, timeouts, request size limit, rate limit, security headers. Routes are in `traefik/dynamic.yml` (file provider, no Docker socket).
-- **`t3-watchdock`** (the app): no published port, reachable only through the proxy on the internal network `backend`.
+```bash
+docker build -t t3-watchdock .
+docker run -d --name t3-watchdock --restart unless-stopped -p 127.0.0.1:8787:8787 \
+  --env-file .env -v watchdock-data:/data t3-watchdock
+```
 
-Open <http://127.0.0.1:8787>. All data — `watchdock.db`, `t3monitor/` and the secret files (`.teams-webhook`, `.smtp-password`, `*.t3monitor-key`, `*.t3monitor-auth`, `*.t3monitor-staging-key`, `*.t3monitor-staging-auth`) — is read from and written to this folder (mounted as `/data`), so it survives rebuilds.
+| Variable | Meaning |
+|---|---|
+| `WATCHDOCK_SECRET_KEY` | **Required.** Encrypts the stored GitLab tokens; the container refuses to start without it. Keep it unchanged. The image sets `WATCHDOCK_REQUIRE_SECRET_KEY=1` (no key file inside the container); without Docker and without a key variable, one is created in `~/.t3-watchdock-secret-key` (mode 600). |
+| `WATCHDOCK_ADMIN_USER`, `WATCHDOCK_ADMIN_PASSWORD` | First login, created at start if the user does not exist (existing accounts are never changed). Password: 12+ characters. |
+| `WATCHDOCK_PORT` / `WATCHDOCK_HOST` | Listen port (default `8787`) / bind address (image: `0.0.0.0`). |
+| `WATCHDOCK_PUBLIC_URL` | Address for links in mails/Teams; its host is accepted as Host header. *UI: Settings → Address.* |
+| `WATCHDOCK_GITLAB_URL` | Default GitLab URL for new projects and Profile tokens (default `https://gitlab.com`). Known-host check also allows it. |
+| `WATCHDOCK_DEFAULT_TASK`, `WATCHDOCK_DEFAULT_TYPO3_MAJOR` | Pre-filled `TARGET_TASK_NAME` (default empty) and TYPO3 major (default `13`) in the project form. |
+| `WATCHDOCK_LOCAL_VENDORS` | Composer vendors of your own extensions, comma-separated (default none). A value saved with `config set t3monitor_local_vendors` wins. |
+| `WATCHDOCK_ALLOWED_HOSTS` | Extra accepted Host values, comma-separated. |
+| `WATCHDOCK_BEHIND_PROXY` | `1` = trust `X-Forwarded-Proto` / `-For` from your proxy (it must overwrite them). Never set without a proxy. |
+| `WATCHDOCK_SMTP_HOST` `_PORT` `_SECURITY` `_USER` `_PASSWORD` `_FROM` `_TO` `_ENABLED` | Email notifications. *UI: Settings → Email.* |
+| `WATCHDOCK_TEAMS_WEBHOOK_URL`, `WATCHDOCK_TEAMS_ENABLED` | Teams notifications. *UI: Settings → Teams.* |
+| `WATCHDOCK_NO_WATCH` | `1` = start with the TYPO3 release watcher paused (same as `start --no-watch`). |
+| `WATCHDOCK_BIND`, `WATCHDOCK_IMAGE` | Compose only: host address of the published port (default `127.0.0.1`) and image name (default `t3-watchdock:latest`, e.g. a registry path). |
+| `COMPOSE_FILE`, `WATCHDOCK_TRAEFIK_DYNAMIC` | Compose only: files to combine (e.g. the Traefik add-on) and the folder with the Traefik routing file (default `docs/examples/traefik-local/dynamic`; point it to your own copy for another hostname). |
+| `WATCHDOCK_PLUGINS` | Plugins on until saved in the UI, e.g. `example`. |
+| `WATCHDOCK_THREADS`, `TZ`, `WATCHDOCK_DATA` | Request threads (16), time zone (`Europe/Berlin`), data folder (`/data`). |
+
+- Every variable also accepts `NAME_FILE` (path of a file with the value), e.g. `WATCHDOCK_SECRET_KEY_FILE=/run/secrets/key`.
+- Settings marked *UI* are **defaults**: once saved in the web UI, the saved value wins over the variable. Port, host, data folder, proxy mode and secret key are environment only.
+- **Port trap:** the Host check includes the port. With `docker run -p 18787:8787` the browser sends `127.0.0.1:18787` and gets `403` unless you add it to `WATCHDOCK_ALLOWED_HOSTS`. Compose maps the same port on both sides, so it is fine there.
+- The Host check applies to the published port: the hostname (and port) the browser uses must be `localhost`/`127.0.0.1` with port `WATCHDOCK_PORT`, or listed via `WATCHDOCK_PUBLIC_URL` / `WATCHDOCK_ALLOWED_HOSTS`. Do not map a different host port without a proxy that passes the right `Host`.
+- The container runs as a non-root user (uid `10001`), has a health check and exactly one Gunicorn worker (scheduler threads run inside it).
+- Back up the volume with SQLite's backup function, not a plain copy of a running `watchdock.db`; keep `WATCHDOCK_SECRET_KEY` separately.
+- Reverse proxy checklist: only the proxy is reachable from outside; overwrite `X-Forwarded-*`; write timeout 300 s; request body up to 10 MB; rate limit and security headers as in the example. Outbound access is needed to GitLab, get.typo3.org, php.net, nginx.org, Docker Hub, packagist and the SMTP server.
+- Local HTTPS with Traefik and an mkcert certificate as an add-on file: set `COMPOSE_FILE=compose.yaml:docs/examples/traefik-local/compose.yaml` in `.env`, then the usual `docker compose up -d --build` ([`docs/examples/traefik-local`](docs/examples/traefik-local/compose.yaml)); set `WATCHDOCK_PUBLIC_URL=https://watchdock.local` and `WATCHDOCK_BEHIND_PROXY=1` in `.env`. For your own hostname copy `docs/examples/traefik-local/dynamic/` to a folder of your own, replace `watchdock.local` (host rules, certificate file names in `certs/`), and set `WATCHDOCK_TRAEFIK_DYNAMIC=<that folder>` in `.env`.
 
 | Task | Command |
 |---|---|
-| Update after code changes (`watchdock/` or `static/`) | `docker compose up -d --build` |
+| Update after code changes | `docker compose up -d --build` |
 | Logs | `docker compose logs -f` |
-| Restart | `docker compose restart` |
-| Stop | `docker compose down` |
-
-### Local hostname with HTTPS (optional)
-
-Serve the app at <https://local-gitlabrunner.local> with a trusted [mkcert](https://github.com/FiloSottile/mkcert) certificate:
-
-```bash
-brew install mkcert && mkcert -install          # once: local CA (asks for password)
-mkdir -p certs
-mkcert -cert-file certs/local-gitlabrunner.local.pem \
-       -key-file certs/local-gitlabrunner.local-key.pem local-gitlabrunner.local
-echo "127.0.0.1 local-gitlabrunner.local" | sudo tee -a /etc/hosts
-echo "::1 local-gitlabrunner.local" | sudo tee -a /etc/hosts   # avoids 5 s .local lookup delay
-docker compose up -d --build
-```
-
-- Traefik serves HTTPS with the certificate from `certs/` (configured in `traefik/dynamic.yml`); http://local-gitlabrunner.local redirects to https, http://127.0.0.1:8787 stays plain HTTP as fallback
-- `certs/` is gitignored; the certificate is valid for ~2 years, re-run the `mkcert` command to renew
-- Without the certificate files Traefik uses its own self-signed certificate (browser warning); http://127.0.0.1:8787 keeps working
-- Firefox may need `mkcert -install` again (own certificate store)
-
-### Reverse proxy (Traefik)
-
-| Setting | Value | Where |
-|---|---|---|
-| Entry points | `:8787` (plain, `127.0.0.1` / `localhost`), `:80` (redirect), `:443` (HTTPS) | `compose.yaml` |
-| Timeouts | read 30 s, write 300 s (long GitLab / t3monitor calls), idle 180 s | `compose.yaml` |
-| Request size | max. 10 MB (larger: `413`) | `traefik/dynamic.yml` |
-| Rate limit | 50 requests/s per client address, burst 100 (more: `429`) | `traefik/dynamic.yml` |
-| Headers | `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`; header names with `_` / `.` aliases are dropped | both |
-
-- The app runs with `LAUNCHER_BEHIND_PROXY=1`: it takes HTTPS and the client address from `X-Forwarded-Proto` / `X-Forwarded-For` (set by Traefik, which overwrites values sent by clients). The failed-login limit then counts the real client address, and session cookies get `Secure` on HTTPS. Never set it when the app port is reachable without the proxy.
-- Traefik reloads `traefik/dynamic.yml` on change; changes in `compose.yaml` need `docker compose up -d`.
-- New hostname: add it to the `Host(...)` rules in `traefik/dynamic.yml`, to `LAUNCHER_ALLOWED_HOSTS` in `compose.yaml`, and a certificate under `tls.certificates`.
-
-Notes:
-- Ports are published on `127.0.0.1` only (proxy). The host port `8787` must match the `port` setting (default `8787`, `python app.py config get port`), otherwise the Host header check rejects requests.
-- Stop any copy of `app.py` running in a terminal first (same port).
-- macOS notifications (TYPO3 auto-trigger) do not work inside the container; use Teams notifications or the Activity log instead.
-- HTTPS is done by Traefik only; the app itself serves plain HTTP (the former `LAUNCHER_TLS_*` settings are gone).
-- Environment: `LAUNCHER_DATA` (data folder, default: app folder), `LAUNCHER_HOST` (bind address, default `127.0.0.1`), `LAUNCHER_ALLOWED_HOSTS` (extra accepted hostnames, comma-separated), `LAUNCHER_BEHIND_PROXY` (`1` = trust `X-Forwarded-*`, see above), `WATCHDOCK_SECRET_KEY` / `WATCHDOCK_SECRET_KEY_FILE` (key that encrypts the GitLab tokens, see *GitLab tokens*).
+| More users | `docker compose exec watchdock bin/t3-watchdock add-user NAME` |
 
 ## Icons
 
@@ -329,7 +337,6 @@ The UI uses [Lucide](https://lucide.dev) icons (ISC licence, copy in `static/ico
 | `update` | `circle-arrow-up` | Run TYPO3 update |
 | `send` | `send` | Send update commands |
 | `edit` | `pencil` | Edit project, edit monitoring settings of an instance |
-| `patchday` | `calendar-check` | Patchday plugin |
 | `ext` | `external-link` | External links |
 | `details`, `close` | `maximize-2`, `x` | Open / close the status modal |
 | `info` | `info` | Waiting manual job on a project card (Terminal style), guided tour button |
@@ -355,7 +362,9 @@ Optional, team-specific features live in `plugins/<name>/` and stay off until sw
 
 To add a plugin: copy its folder to `plugins/<name>/` (to write one, start from `plugins/example/`), rebuild (`docker compose up -d --build`), switch it on on the Plugins page. Plugins are Python code running inside the app, so there is no upload in the browser.
 
-On the command line (same setting): `python3 app.py config set plugins '{"gingco_patchday": {}}'` (replaces the whole list).
+**Private plugins** (company-specific, not for the public repository): keep the source in its own folder or repository, copy it into `plugins/<name>/` on the machine that runs T3 Watchdock, add `plugins/<name>/` to `.gitignore`, and rebuild. Only the plugin API above is part of this project.
+
+On the command line (same setting): `python3 app.py config set plugins '{"example": {}}'` (replaces the whole list).
 
 A plugin is a folder with
 
@@ -367,7 +376,6 @@ Switched off (or missing) plugins answer `404` and load nothing. Settings are re
 | Plugin | Purpose |
 |---|---|
 | [`example`](plugins/example/README.md) | Skeleton to copy for a new plugin: server routes, browser part, settings (off by default) |
-| [`gingco_patchday`](plugins/gingco_patchday/README.md) | Gingco Communication only: provides the production update history to the Patchday Chrome extension, which writes it into the Patchday protocol in OpenProject |
 
 ## Security
 
@@ -405,9 +413,8 @@ Switched off (or missing) plugins answer `404` and load nothing. Settings are re
 | `static/` | Web UI (`index.html` with the icon sprite, `login.html`, `style.css`, `app.js`, `icons-LICENSE.txt`) |
 | `plugins/` | Optional plugins, off by default (see *Plugins*) |
 | `config.example.json` | Example configuration (copy to `config.json` before the first start to import it) |
-| `Dockerfile`, `compose.yaml` | Docker setup (app + Traefik proxy) |
-| `traefik/dynamic.yml` | Traefik routes, middlewares (limits, headers) and TLS certificate |
-| `certs/` | mkcert certificate + key (gitignored) |
+| `Dockerfile`, `compose.yaml`, `.env.example` | Docker setup (one container, configured by environment variables) |
+| `docs/examples/` | Optional reverse-proxy examples (nginx, local Traefik with mkcert) |
 | `watchdock.db` | SQLite database (stdlib `sqlite3`, mode `600`): projects, settings, runs, log, TYPO3 baselines, scheduler results, pending notifications, user accounts (password hashes, encrypted GitLab tokens) and sessions (gitignored). On first start an existing `config.json` / `state.json` is imported and renamed to `<name>.imported-<time>` (backup) |
 | `.gitlab-token` | Legacy plaintext GitLab token: imported encrypted on start, then deleted (gitignored) |
 | `.smtp-password` | SMTP password (gitignored) |

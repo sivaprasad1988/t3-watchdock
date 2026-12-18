@@ -11,7 +11,7 @@ import ast
 import importlib
 import re
 
-from .core import BASE, config, lock, log, save_config
+from .core import BASE, ENV_PLUGINS, config, lock, log, save_config
 
 PLUGIN_DIR = BASE / "plugins"
 NAME = re.compile(r"[a-z][a-z0-9_]{0,40}")
@@ -24,10 +24,16 @@ class NotFound(Exception):
     """Plugin, route or file does not exist (HTTP 404)."""
 
 
+def _setting():
+    """"plugins" setting; until it is saved in the UI, the plugins listed in WATCHDOCK_PLUGINS are on."""
+    cfg = config().get("plugins")
+    return {n: {} for n in ENV_PLUGINS} if cfg is None else cfg
+
+
 def enabled():
     """{name: settings} of the plugins switched on in the settings that exist on disk."""
     out = {}
-    for name, cfg in (config().get("plugins") or {}).items():
+    for name, cfg in _setting().items():
         if not NAME.fullmatch(name) or cfg is False or (isinstance(cfg, dict) and cfg.get("enabled") is False):
             continue
         if (PLUGIN_DIR / name / "plugin.py").is_file():
@@ -38,7 +44,7 @@ def enabled():
 def catalog():
     """Plugins installed in plugins/ (on or off) for the Plugins page. Description = docstring of plugin.py,
     read with ast (the code of a switched-off plugin is not run)."""
-    cfg = config().get("plugins") or {}
+    cfg = _setting()
     on = enabled()
     out = []
     for d in sorted(PLUGIN_DIR.iterdir()) if PLUGIN_DIR.is_dir() else []:
@@ -66,7 +72,7 @@ def save_plugin(b):
     on = bool(b.get("enabled"))
     with lock:
         cfg = config()
-        plugins = cfg.get("plugins") or {}
+        plugins = _setting()
         plugins[name] = {k: v for k, v in settings.items() if k != "enabled"} | ({} if on else {"enabled": False})
         cfg["plugins"] = plugins
         save_config(cfg)

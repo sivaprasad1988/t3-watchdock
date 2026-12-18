@@ -1,54 +1,15 @@
+# T3 Watchdock: one container, configured only through environment variables (see .env.example).
+# TLS / public hostname: put your own reverse proxy in front (examples in docs/examples/).
 services:
-  proxy:                        # Traefik: the only container with published ports (HTTPS, timeouts, limits)
-    image: traefik:v3.7.13
-    container_name: t3-watchdock-proxy
-    restart: unless-stopped
-    command:
-      - --global.sendanonymoususage=false
-      - --global.checknewversion=false
-      - --providers.file.directory=/etc/traefik/dynamic
-      - --providers.file.watch=true
-      - --entrypoints.web.address=:80
-      - --entrypoints.websecure.address=:443
-      - --entrypoints.local.address=:8787
-      - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=30s
-      - --entrypoints.websecure.transport.respondingTimeouts.writeTimeout=300s
-      - --entrypoints.websecure.transport.respondingTimeouts.idleTimeout=180s
-      - --entrypoints.local.transport.respondingTimeouts.readTimeout=30s
-      - --entrypoints.local.transport.respondingTimeouts.writeTimeout=300s
-      - --entrypoints.local.transport.respondingTimeouts.idleTimeout=180s
-      - --entrypoints.web.http.aliasheadersstrategy=delete
-      - --entrypoints.websecure.http.aliasheadersstrategy=delete
-      - --entrypoints.local.http.aliasheadersstrategy=delete
-      - --log.level=WARN
-    ports:
-      - "127.0.0.1:8787:8787"   # http://127.0.0.1:8787
-      - "127.0.0.1:80:80"       # http://local-gitlabrunner.local -> redirects to https
-      - "127.0.0.1:443:443"     # https://local-gitlabrunner.local (needs /etc/hosts entry + mkcert cert in ./certs)
-    volumes:
-      - ./traefik:/etc/traefik/dynamic:ro
-      - ./certs:/certs:ro
-    networks: [backend]
-    depends_on: [launcher]
-
-  launcher:
+  watchdock:
+    image: ${WATCHDOCK_IMAGE:-t3-watchdock:latest}
     build: .
-    container_name: t3-watchdock
     restart: unless-stopped
-    expose: ["8787"]            # reachable only through the proxy (no published port)
-    environment:
-      TZ: Europe/Berlin
-      LAUNCHER_ALLOWED_HOSTS: local-gitlabrunner.local
-      LAUNCHER_BEHIND_PROXY: "1"  # trust X-Forwarded-Proto / -For (set by Traefik)
-      WATCHDOCK_SECRET_KEY_FILE: /run/secrets/watchdock_secret_key   # encrypts the GitLab tokens
-    secrets: [watchdock_secret_key]
+    env_file: .env              # copy .env.example to .env
+    ports:
+      - "${WATCHDOCK_BIND:-127.0.0.1}:${WATCHDOCK_PORT:-8787}:${WATCHDOCK_PORT:-8787}"
     volumes:
-      - ./:/data                # watchdock.db and secret files stay in this folder
-    networks: [backend]
+      - watchdock-data:/data    # watchdock.db and secret files
 
-secrets:
-  watchdock_secret_key:         # outside the data folder; same file a local start uses (see README)
-    file: ${HOME}/.t3-watchdock-secret-key
-
-networks:
-  backend: {}
+volumes:
+  watchdock-data: {}

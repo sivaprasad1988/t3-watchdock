@@ -3,9 +3,12 @@
 (() => {
   const {api, toast, ic} = window.watchdock;
   let opts = null;
+  // own icon symbol (the core sprite no longer contains it)
+  if (!document.getElementById("i-patchday")) document.body.insertAdjacentHTML("beforeend",
+    '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-patchday" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="m9 15 2 2 4-4"/></symbol></svg>');
 
   async function projectPage(p, view) {
-    opts = opts || await api("/api/plugins/gingco_patchday/settings").catch(() => ({}));
+    opts = opts || await api("/api/plugins/patchday/settings").catch(() => ({}));
     const actions = view.querySelector(".head .actions");
     if (!opts.button || !actions || view.dataset.project !== p.id || actions.querySelector(".patchday")) return;
     const b = document.createElement("button");

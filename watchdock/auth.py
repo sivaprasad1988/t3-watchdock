@@ -11,7 +11,7 @@ import threading
 import time
 
 from . import db
-from .core import log
+from .core import env, log
 
 SESSION_HOURS = 12                      # absolute session lifetime
 COOKIE = "wd_session"
@@ -60,6 +60,25 @@ def add_user(name, password):
     if db.user_get(name):
         raise ValueError(f"User exists: {name} (change the password with set-password)")
     db.user_add(name, hash_password(password))
+
+
+def bootstrap_admin():
+    """First login without a shell: WATCHDOCK_ADMIN_USER + WATCHDOCK_ADMIN_PASSWORD (or _FILE). Created only if the
+    user does not exist; an existing account and its password are never changed."""
+    name, pw = env("WATCHDOCK_ADMIN_USER"), env("WATCHDOCK_ADMIN_PASSWORD")
+    if not (name or pw):
+        return
+    if not (name and pw):
+        log("WATCHDOCK_ADMIN_USER and WATCHDOCK_ADMIN_PASSWORD must be set together: no account created")
+        return
+    if db.user_get(name):
+        return
+    try:
+        add_user(name, pw)
+    except ValueError as e:
+        log(f"Initial user not created: {e}")
+        return
+    log(f"Initial user created: {name}")
 
 
 def set_password(name, password):

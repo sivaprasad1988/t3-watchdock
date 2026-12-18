@@ -1,5 +1,6 @@
 """Background scheduler for periodic tasks."""
 import datetime
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 import sys
@@ -308,11 +309,31 @@ def task_releases():
 REPORT_COLS = [("typo3", "TYPO3"), ("php", "PHP"), ("db", "Database"), ("web", "Web server")]
 
 
-def version_report(fresh=True):
+STALE_HOURS = 36        # site data older than this (or the last read failed) is marked and not counted as current
+
+
+def refetch_sites(workers=6):
+    """Read every monitored site now, several at a time, so all rows of the report share one point in time.
+    Failures are kept in the site's history (last_error) and shown on the page; the old snapshot stays."""
+    sites = [(p, env) for p in config()["projects"] for env in T3M_ENVS
+             if t3m_cfg(p, env).get("url") and t3m_key(p["id"], env)]
+
+    def one(x):
+        try:
+            t3m_fetch(x[0], x[1], alert=False)
+        except Exception:
+            pass                                    # recorded in the history file by t3m_fetch
+    with ThreadPoolExecutor(workers) as ex:
+        list(ex.map(one, sites))
+
+
+def version_report(fresh=True, refetch=False):
     """TYPO3, PHP, database and web server of every site against the newest releases, plus known advisories.
     Shared by the daily email and the Versions page; the last result is kept in kv 'version_report'.
     fresh=False (Versions page): site versions always from the newest t3monitor snapshots, release data (internet
     sources) reused from the last fresh run, so the page shows current project data without slow requests."""
+    if refetch:
+        refetch_sites()
     sites = _monitored_sites()
     if not sites:
         raise RuntimeError("No t3monitor data yet (run the TYPO3 health check first)")
@@ -330,7 +351,12 @@ def version_report(fresh=True):
         base = {"project": p["id"], "name": p["name"], "env": env, "env_label": T3M_ENVS[env]["label"],
                 "url": f"{u.scheme}://{u.netloc}/" if u.scheme in ("http", "https") and u.netloc else None}
         pos = (order.get(p["id"], 999), envs.index(env))   # advisories: by site, then severity
-        adv = t3m_advisories(p, load(t3m_history_file(p["id"], env), {"snapshots": []}))
+        hist = load(t3m_history_file(p["id"], env), {"snapshots": []})
+        adv = t3m_advisories(p, hist)
+        fetched = (hist["snapshots"][0].get("last") or hist["snapshots"][0].get("t")) if hist["snapshots"] else None
+        err = hist.get("last_error")
+        age = (datetime.datetime.now() - datetime.datetime.fromisoformat(fetched)).total_seconds() / 3600 if fetched else 9999
+        base.update(fetched=fetched, error=err, stale=bool(err) or age > STALE_HOURS)
         db, kind = db_state(d.get("db"), rel)
         web, wname, cves = web_state(d.get("webserver"), rel)
         cells = [{**typo3_state(d.get("typo3"), adv, rel), "kind": "TYPO3", "elts": bool(p.get("elts"))}, {**php_state(d.get("php"), rel), "kind": "PHP"},
@@ -365,13 +391,19 @@ def version_report(fresh=True):
               ["Apache", " · ".join(live(rel["apache"])) or "–"]]
     # per instance: worst status of its 4 versions (security > update > up to date); "partial" = some not checked
     worst = lambda st: "bad" if "bad" in st else "warn" if "warn" in st else "ok"
-    site_counts = {"bad": 0, "warn": 0, "ok": 0, "partial": 0}
+    site_counts = {"bad": 0, "warn": 0, "ok": 0, "partial": 0, "stale": 0}
     for x in out:
         tones = [c["tone"] for c in x["cells"]]
         x["status"] = worst(tones)
+        site_counts["stale"] += x["stale"]
+        if x["stale"] and x["status"] == "ok":       # green from old data is not "current"
+            x["status"] = "stale"
+            continue
         site_counts[x["status"]] += 1
         site_counts["partial"] += x["status"] == "ok" and "muted" in tones
-    rep = {"generated": now(), "releases_checked": checked, "sites": out, "advisories": advs, "newest": newest, "counts": count, "site_counts": site_counts,
+    times = [x["fetched"] for x in out if x["fetched"]]
+    rep = {"generated": now(), "releases_checked": checked, "data_oldest": min(times, default=None),
+           "data_newest": max(times, default=None), "sites": out, "advisories": advs, "newest": newest, "counts": count, "site_counts": site_counts,
            "cols": [c for _, c in REPORT_COLS], "legend": [[t, m] for t, (_, m) in ICONS.items()]}
     kv_set("version_report", rep)
     return rep
@@ -391,9 +423,10 @@ def task_daily_report():
     adv_rows = [[a["name"], a["env_label"], {"text": a["title"], "sub": a["sub"]},
                  {"text": a["severity"], "icon": a["tone"]}] for a in rep["advisories"]]
     bad, warn = sc["bad"], sc["warn"]
-    headline = (f"All {_n(n, 'site')} up to date" if not bad and not warn else
+    headline = (f"All {_n(n, 'site')} up to date" if not (bad or warn or sc["stale"]) else
                 " · ".join(x for x in (bad and f"{_n(bad, 'site')} need security action",
-                                       warn and f"{_n(warn, 'site')} need an update") if x))
+                                       warn and f"{_n(warn, 'site')} need an update",
+                                       sc["stale"] and f"{_n(sc['stale'], 'site')} with outdated data") if x))
     notify_event(f"Daily version report: {bad} security · {warn} update · {sc['ok']} up to date",
                  "TYPO3, PHP, database and web server of every site compared with the newest releases.", [],
                  app_url("#/versions"), "Open version report", headline=headline,

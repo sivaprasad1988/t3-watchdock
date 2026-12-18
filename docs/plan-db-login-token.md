@@ -1,4 +1,4 @@
-# Plan: Login, Database Storage, GitLab Token Encryption - Gingco Communication - Version: 02 - 11 2026
+# Plan: Login, Database Storage, GitLab Token Encryption
 
 Status: analysis only, nothing implemented yet.
 
@@ -115,4 +115,3 @@ Until this is done: each person runs a local instance with their own GitLab toke
 
 ---
 
-Intern · Autor: S. Sisupalan

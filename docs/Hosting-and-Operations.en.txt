@@ -1,0 +1,478 @@
+T3 Watchdock: Hosting and Operations Handbook
+Purpose: run, secure, back up and update T3 Watchdock on a shared server.
+
+How statements in this document are marked:
+
+- VERIFIED: proven on 18.12.2026 on the running instance or in the source code.
+- ASSUMPTION: not proven, please confirm or test before production use.
+
+
+== 1. Overview
+
+T3 Watchdock is a self-hosted web application for the TYPO3 team. It
+
+- starts GitLab pipelines (staging, production) and monitors them,
+- detects new TYPO3 releases and triggers the update pipelines,
+- reads version, extensions and status messages of the customer sites (production and staging) through the TYPO3 extension *t3monitor*,
+- checks PHP, nginx, Apache, MySQL, MariaDB and security advisories against the current releases,
+- reports results by email and/or Microsoft Teams.
+
+The application queries all remote systems itself (GitLab, t3monitor sites, release sources). It needs no incoming connections from these systems (VERIFIED: source code and README describe only queries and polling, no webhook receiver).
+
+
+== 2. Architecture
+
+Data flow from top to bottom:
+
+1. Staff browser: HTTPS on port 443 to your reverse proxy (nginx example: `docs/examples/nginx/watchdock.conf`; Traefik add-on for local tests: `docs/examples/traefik-local/`).
+2. Reverse proxy: TLS, security headers, forwards to `127.0.0.1:8787`.
+3. Container `watchdock` (Flask + Gunicorn, plain HTTP on port 8787): 1 worker with 16 threads; the scheduler runs as a thread in the worker.
+4. Docker volume `watchdock-data`, mounted as `/data`: `watchdock.db` (SQLite), `t3monitor/` and the secret files.
+
+The default `compose.yaml` starts only the application container and publishes port 8787 on `127.0.0.1` (variable `WATCHDOCK_BIND`). TLS is not part of it. VERIFIED (compose.yaml, Dockerfile, gunicorn.conf.py, `docker inspect`):
+
+| Component | Details |
+|---|---|
+| `watchdock` (compose service) | Application, image `python:3.13-slim`, started with `python app.py`, runs as the unprivileged user `watchdock` (uid 10001). Published as `${WATCHDOCK_BIND:-127.0.0.1}:${WATCHDOCK_PORT:-8787}` |
+| Reverse proxy | not included in the default setup, your own (nginx example provided). Optional add-on `docs/examples/traefik-local/compose.yaml`: container `t3-watchdock-proxy` (Traefik v3.7.13), routes in `docs/examples/traefik-local/dynamic/dynamic.yml` |
+| Data storage | SQLite file `watchdock.db` plus files in the volume `watchdock-data` (full name `<project-folder>_watchdock-data`, here `t3-watchdock_watchdock-data`), mounted as `/data` |
+| Configuration | only through environment variables from the file `.env` (template: `.env.example`) plus the settings in the web interface |
+| Restart | `restart: unless-stopped` (VERIFIED with `docker inspect`) |
+| Time zone | `TZ=Europe/Berlin` in the image. All scheduler times use this time zone |
+
+Important restriction: exactly one worker. Scheduler and pipeline monitoring run as threads in the Gunicorn worker. A second worker or a second instance would trigger every notification and every pipeline start twice. Do not change `workers = 1` in `gunicorn.conf.py`, do not scale the service and do not run it redundantly (active/active).
+
+
+== 3. Prerequisites
+
+
+-- 3.1 Server
+
+- Linux server or VM with Docker Engine and Docker Compose v2 (command `docker compose`), plus `git`. ASSUMPTION: so far the application has only run on macOS with Docker Desktop, not on a Linux server.
+- Observed resource use of the existing instance (Docker Desktop, idle, 17.12.2026): application 0.03 % CPU and 122 MiB RAM, Traefik add-on 0 % CPU and 186 MiB RAM. Database 640 KB, `t3monitor/` 9.5 MB. ASSUMPTION: a few CPU cores and about 1 GB RAM are enough for the server. Sizing was not measured.
+- Disk: the data folder grows slowly (history of the checks, log limited to the last 10,000 entries, the last 300 changes per project). Plan disk space for backups separately.
+- Set up Docker so that the service starts at system boot (on Linux usually `systemctl enable docker`). ASSUMPTION: standard Docker behavior, not tested on the target system.
+
+
+-- 3.2 DNS and certificate
+
+- A DNS name for the service, e.g. `watchdock.<your-domain>`.
+- A TLS certificate and private key for this name (company CA or public CA), as PEM files, installed on your reverse proxy.
+
+
+-- 3.3 Network
+
+Inbound (clients in the internal network to the server):
+
+- TCP 443 (HTTPS), TCP 80 (redirect to HTTPS only), both on your reverse proxy.
+- Port 8787 (HTTP without TLS) is bound only to `127.0.0.1` by default (`WATCHDOCK_BIND`) and must not be published to the outside.
+
+Outbound (server to internet or target systems), all over HTTPS 443 unless stated otherwise. VERIFIED in the source code (`watchdock/*.py`):
+
+| Target | Purpose |
+|---|---|
+| GitLab instance(s) of the projects, default `gitlab.com` (`WATCHDOCK_GITLAB_URL`) | Pipelines, jobs, project search, profile picture |
+| Customer sites with t3monitor (production/staging per project) | Retrieval of version, extensions, status |
+| `get.typo3.org` | new TYPO3 releases |
+| `news.typo3.com` | TYPO3 security announcements |
+| `extensions.typo3.org`, `repo.packagist.org`, `packagist.org` | extension updates, security advisories (only public package names are sent) |
+| `api.github.com`, `raw.githubusercontent.com`, `gitlab.com` | changelogs of public extensions |
+| `www.php.net`, `endoflife.date` | PHP releases, support periods, advance notices of security releases |
+| `nginx.org`, `httpd.apache.org`, `downloads.mariadb.org` | nginx, Apache and MariaDB releases and security announcements |
+| `hub.docker.com` | check whether the official Alpine images (`php:X-fpm-alpine`, `nginx:X-alpine`) of a new release are published |
+| SMTP server (host and port freely configurable) | email delivery |
+| Host of the Teams webhook URL | Teams messages |
+
+`www.oracle.com`, `mariadb.org` and `www.cve.org` are only linked (links in messages), the application does not query them. If a firewall or proxy restricts outbound traffic, this list is enough. ASSUMPTION: the application uses Python's `urllib` without its own proxy setting. `compose.yaml` sets no proxy variables. Whether a company proxy works through the environment variables `HTTPS_PROXY`/`NO_PROXY` in the container was not tested. Prefer direct firewall rules according to the list.
+
+
+== 4. Installation
+
+All commands in the project folder (example `/opt/t3-watchdock`), as a user with Docker rights.
+
+
+-- 4.1 Get the code
+
+```bash
+git clone <repository-url> /opt/t3-watchdock
+cd /opt/t3-watchdock
+```
+
+
+-- 4.2 Create `.env` and the key for the GitLab tokens (once)
+
+The personal GitLab tokens are stored encrypted in the database. The key is not stored in the data volume; it comes from the variable `WATCHDOCK_SECRET_KEY`. The container refuses to start without it (VERIFIED: `WATCHDOCK_REQUIRE_SECRET_KEY=1` in the Dockerfile, `watchdock/crypto.py`).
+
+```bash
+cp .env.example .env
+chmod 600 .env
+docker compose build
+docker run --rm t3-watchdock python app.py gen-secret-key      # prints a key
+```
+
+Edit `.env` and set at least:
+
+- `WATCHDOCK_SECRET_KEY`: the key printed above.
+- `WATCHDOCK_ADMIN_USER` and `WATCHDOCK_ADMIN_PASSWORD`: first account, password at least 12 characters (see 4.6).
+- `WATCHDOCK_PUBLIC_URL`: the public address, e.g. `https://watchdock.<your-domain>`.
+- `WATCHDOCK_BEHIND_PROXY=1`: only when a reverse proxy is in front (see 4.3).
+
+The key must be backed up separately from the database (see section 9). If it is lost or changed, the stored tokens are unusable and every person must save their token again in the profile. `.env` contains the key and passwords: restrict access, never commit it (it is in `.gitignore`).
+
+
+-- 4.3 Hostname, TLS and reverse proxy
+
+The default setup speaks plain HTTP on `127.0.0.1:8787`. For access from the network, put a reverse proxy in front. ASSUMPTION: the following steps are derived from the configuration and examples but were not tested on a server.
+
+Option A, your own nginx (recommended):
+
+1. Copy `docs/examples/nginx/watchdock.conf` to the nginx server, replace `watchdock.example.com` and the certificate paths.
+2. In `.env` set `WATCHDOCK_PUBLIC_URL=https://<your-dns-name>` and `WATCHDOCK_BEHIND_PROXY=1`. The host of the public URL is accepted automatically as Host header; further names go into `WATCHDOCK_ALLOWED_HOSTS`. Without a matching Host the application rejects the request (VERIFIED 18.12.2026: a request with a foreign `Host` header returns HTTP 404).
+3. The proxy must overwrite `X-Forwarded-Proto` and `X-Forwarded-For` (the example does) and must be the only way to reach port 8787. Never set `WATCHDOCK_BEHIND_PROXY=1` without a proxy.
+4. If nginx runs on another host, set `WATCHDOCK_BIND` to an address reachable only from that host and restrict it with a firewall.
+
+Option B, Traefik add-on from the repository (meant for local tests with a hostname such as `watchdock.local`):
+
+1. In `.env`: `COMPOSE_FILE=compose.yaml:docs/examples/traefik-local/compose.yaml`, `WATCHDOCK_PUBLIC_URL=https://<name>`, `WATCHDOCK_BEHIND_PROXY=1`.
+2. Copy `docs/examples/traefik-local/dynamic/` to a folder of your own, replace `watchdock.local` in the `Host(...)` rules and the certificate file names, set `WATCHDOCK_TRAEFIK_DYNAMIC=<that folder>` in `.env`.
+3. Put certificate and key into `certs/` (folder is excluded from Git), `chmod 600` on the key.
+4. The add-on publishes `127.0.0.1:80`, `127.0.0.1:443` and `127.0.0.1:8787`. For access from the network change the `ports` entries of `docs/examples/traefik-local/compose.yaml` (keep `127.0.0.1:8787:8787`).
+
+Let's Encrypt/ACME is not set up in either option and was not tested.
+
+
+-- 4.4 Optional: take over an existing configuration
+
+An existing `config.json` (and `state.json`) in the data folder is imported into the database once at the first start and renamed to `config.json.imported-<time>`. Alternatively create projects in the interface or take them over from another instance through *Settings → Export / Import*. The export file contains t3monitor keys and basic-auth passwords in plain text and must be treated like a password.
+
+
+-- 4.5 Start
+
+```bash
+docker compose up -d --build
+docker compose ps
+docker compose logs -f        # expected: no "Initial user not created" line
+```
+
+Expected: container `watchdock` with status *Up (healthy)* (the image has a Docker health check, see 7.5). With the Traefik add-on additionally `t3-watchdock-proxy`.
+
+
+-- 4.6 Create the first user account
+
+Without an account nobody can sign in. Two ways, both not in the browser:
+
+- At start: `WATCHDOCK_ADMIN_USER` and `WATCHDOCK_ADMIN_PASSWORD` in `.env`. The account is created only if the user does not exist; existing accounts are never changed. A password under 12 characters is refused: the app starts, logs `Initial user not created`, and no account exists.
+- On the command line:
+
+```bash
+docker compose exec watchdock bin/t3-watchdock add-user NAME
+```
+
+The command asks for the password twice. Names: 1 to 64 characters (letters, digits, `. _ @ -`), password at least 12 characters. After the first sign-in remove `WATCHDOCK_ADMIN_PASSWORD` from `.env` (ASSUMPTION: recommended practice; the value is only used at start).
+
+
+-- 4.7 Functional test after installation
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8787/login          # expected 200
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8787/api/state       # expected 401 (not signed in)
+curl -sk -o /dev/null -w "%{http_code}\n" https://<your-dns-name>/login        # expected 200
+```
+
+VERIFIED on 18.12.2026 on the existing instance: `/login` returns 200, `/api/state` without sign-in returns 401. Then sign in in the browser, save your own GitLab token (scope `api`) in the profile and create projects.
+
+
+== 5. Users and security
+
+
+-- 5.1 User management (command line only)
+
+```bash
+docker compose exec watchdock bin/t3-watchdock list-users       # names, creation date, GitLab token present, locked
+docker compose exec watchdock bin/t3-watchdock set-password NAME # new password, signs the person out everywhere
+docker compose exec watchdock bin/t3-watchdock unlock-user NAME  # remove the lock
+docker compose exec watchdock bin/t3-watchdock remove-user NAME  # delete account and sessions
+```
+
+
+-- 5.2 Sign-in rules (VERIFIED in README and source code)
+
+- Every page and every API call requires a signed-in session, otherwise redirect to `/login` or HTTP 401.
+- Session lifetime 12 hours from sign-in, no extension on activity.
+- 3 failed sign-ins in a row lock the account, even the correct password is then rejected. Unlock only with `unlock-user` or `set-password` on the command line.
+- In addition: 5 failed attempts per client address within 15 minutes block that address. Behind the proxy all requests come from the proxy address. The limit then applies to all users together (counter in memory, reset after a restart).
+- Passwords: `scrypt` with a random salt per user. Session cookie: random token, `HttpOnly`, `SameSite=Strict`, `Secure` on HTTPS; only the SHA-256 hash is stored in the database.
+- There are no roles: all signed-in people have the same rights in the application (VERIFIED: no role model in the README, schema version 7 removed the admin flag).
+
+
+-- 5.3 GitLab tokens
+
+- Every person saves their own token in the profile. Actions in the browser run with this token, so GitLab shows who started what.
+- Automatic TYPO3 updates run with the token of the project's responsible person (edit project → Basics). Without a person or without a token the pipeline is not started; the reason is logged and reported by Teams/email.
+- Tokens are stored encrypted (Fernet) in `watchdock.db`, are read only on the server and are never sent to the browser or exported.
+- Recommendation: create tokens with an expiry date and renew them regularly (suggestion from `docs/plan-db-login-token.md`).
+
+
+-- 5.4 Further protections (VERIFIED)
+
+- Host header check (protection against DNS rebinding), origin check and `application/json` requirement on POST.
+- Request size max. 10 MB in the application (then 413).
+- Reverse proxy (nginx example and Traefik add-on): request size max. 10 MB, headers `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`. The Traefik add-on also has a rate limit (HTTP 429); the nginx example has none: add one if required (ASSUMPTION: not part of the example).
+- The container runs as the unprivileged user `watchdock` (uid 10001, VERIFIED with `id`).
+- Secrets outside the database (Teams webhook `.teams-webhook`, SMTP password `.smtp-password`, t3monitor keys `*.t3monitor-key` and more) are in the data folder with file permissions `600` and are never sent to the browser.
+- Whoever knows the Teams webhook URL can post into the channel: treat it like a password.
+
+
+== 6. Configuration
+
+
+-- 6.1 In the interface (menu *Settings*)
+
+- Address → Public URL: the address where users reach the application, e.g. `https://watchdock.<your-domain>`. Used for the links in Teams and email messages. Alternatively set `WATCHDOCK_PUBLIC_URL` in `.env`. If it is empty, the links point to `http://127.0.0.1:8787`. For server operation it is mandatory to set it.
+- Email: SMTP host, port, security (`starttls`, `ssl`, `none`), optional credentials, sender, recipients, test send.
+- Microsoft Teams: webhook URL of a workflow ("Send webhook alerts to a channel"), test message. Acceptance by Teams (HTTP 202) does not mean the message appears: then check the flow in Teams under *Workflows → Run history*.
+- Schedule per task: menu *Scheduler*.
+
+Settings saved in the interface win over the variables of `.env`. SMTP and Teams can also be given as `WATCHDOCK_SMTP_*` and `WATCHDOCK_TEAMS_*` (full list: `.env.example`).
+
+
+-- 6.2 On the command line
+
+```bash
+docker compose exec watchdock python app.py config get            # all settings
+docker compose exec watchdock python app.py config get port
+docker compose exec watchdock python app.py config set KEY 'JSON'
+docker compose exec watchdock python app.py config unset KEY
+```
+
+Important keys: `port` (default 8787, must match the published port 8787, otherwise the host check rejects requests), `public_url`, `scheduler.<task>`, `email.*`, `teams.enabled`, `plugins`, `t3monitor_local_vendors` (default none, or `WATCHDOCK_LOCAL_VENDORS`).
+
+
+-- 6.3 Environment variables (`.env`)
+
+Full list with comments: `.env.example` and README section "Deploy with Docker". The most important ones:
+
+| Variable | Meaning |
+|---|---|
+| `WATCHDOCK_SECRET_KEY` | **required**: key for the stored GitLab tokens. Alternatively `WATCHDOCK_SECRET_KEY_FILE` (path of a file with the key). Keep it unchanged |
+| `WATCHDOCK_ADMIN_USER`, `WATCHDOCK_ADMIN_PASSWORD` | first account at start (password 12+ characters) |
+| `WATCHDOCK_PUBLIC_URL` | public address; its host is accepted as Host header |
+| `WATCHDOCK_ALLOWED_HOSTS` | additionally accepted host names (comma-separated) |
+| `WATCHDOCK_BEHIND_PROXY` | `1`: take scheme and client address from `X-Forwarded-Proto` / `X-Forwarded-For`. Never set it if the app port is reachable without a proxy |
+| `WATCHDOCK_PORT`, `WATCHDOCK_BIND` | listen port in the container, and host address of the published port (default `127.0.0.1`) |
+| `WATCHDOCK_GITLAB_URL` | default GitLab URL (default `https://gitlab.com`) |
+| `WATCHDOCK_THREADS` | threads of the worker (default 16) |
+| `TZ` | time zone, default `Europe/Berlin` |
+| `COMPOSE_FILE`, `WATCHDOCK_TRAEFIK_DYNAMIC` | only for the Traefik add-on (see 4.3) |
+
+The old names `LAUNCHER_*` are still read as a fallback (VERIFIED: `watchdock/core.py`); use `WATCHDOCK_*` for new setups.
+
+
+== 7. Operation
+
+
+-- 7.1 Daily commands (in the project folder)
+
+| Task | Command |
+|---|---|
+| Status | `docker compose ps` (status *Up (healthy)*) |
+| View logs | `docker compose logs -f` (only errors, application messages and warnings; accesses are not logged) |
+| Restart | `docker compose restart` |
+| Stop / start | `docker compose down` / `docker compose up -d` |
+| Update after a code change | `docker compose up -d --build` (changes in `.env` need `docker compose up -d`) |
+
+Application events (sign-ins, sign-outs, locks, runs, errors) are also shown in the menu *Activity* (database, the last 10,000 entries).
+
+
+-- 7.2 Automatic tasks (menu *Scheduler*)
+
+Tasks run only while the container runs (check every 30 seconds). A missed run starts right after the next start. VERIFIED (README, `scheduler.py`):
+
+| Task | Default until a schedule is saved |
+|---|---|
+| TYPO3 release check | every 6 h |
+| TYPO3 health check (t3monitor) | every 6 h |
+| Daily version report (email) | daily 07:30 |
+| PHP, nginx & security advisories | daily 07:00 |
+| PHP & nginx releases | every 3 h |
+| TYPO3 security announcements | every 3 h |
+| Upcoming security releases (PHP, MySQL, nginx, Apache, MariaDB) | every 1 h |
+
+Note: after a restart or rebuild, due tasks start immediately. Schedule and on/off can be changed per task in the menu *Scheduler*, which also has Run now.
+
+
+-- 7.3 Task "Upcoming security releases"
+
+- PHP: advance notice from the php.net news feed (entry "Upcoming … Security Release"). MySQL: date rule of the Oracle Critical Patch Updates (third Tuesday in January, April, July, October, announcement on the Thursday before), calculated, not a feed.
+- nginx, Apache httpd, MariaDB publish no advance notice (VERIFIED in the source check on 17.12.2026); they are reported as soon as the release is out.
+- Per source, the first run sets a baseline: only notices of the last 3 days are sent. After that, one message per run for new entries, with the affected sites and versions.
+- For level CRITICAL the message contains "CRITICAL" in the subject and in the headline.
+
+
+-- 7.4 Update of the application and rollback
+
+```bash
+cd /opt/t3-watchdock
+1. Backup (section 9) before every update
+git pull
+docker compose up -d --build
+docker compose logs --since 2m | grep -iE "error|traceback"
+```
+
+- The database schema is migrated automatically at start (VERIFIED in the README: new tables are created at start). Current schema version of the existing instance: 8 (VERIFIED 18.12.2026, 13 tables).
+- ASSUMPTION: migrations only go forward. For a rollback to an older program version, restore the database backup (section 9.3), do not just roll back the code.
+- Existing instances: after the update, check that all users still have an account and their GitLab token is saved.
+
+
+-- 7.5 Monitoring the service
+
+The image contains a Docker `HEALTHCHECK` (request to `/login` every 30 s, VERIFIED in the Dockerfile; the instance shows *healthy*). Recommended for monitoring:
+
+- Container status (`docker compose ps`, *Up (healthy)*).
+- HTTP check on `https://<your-dns-name>/login` expecting 200.
+- Menu *Scheduler*: column "last run" and result of the tasks. A task that has not run for hours or ends with an error shows a problem (e.g. network to a source).
+
+
+== 8. Data storage
+
+All application data is in the Docker volume `watchdock-data` (mounted as `/data`). VERIFIED (README, `core.py`, `.gitignore`, `ls /data` in the container on 18.12.2026):
+
+| File / folder in `/data` | Content | Backup needed |
+|---|---|---|
+| `watchdock.db`, `watchdock.db-wal`, `watchdock.db-shm` | SQLite: projects, settings, runs, log, scheduler results, accounts (password hashes, encrypted GitLab tokens), sessions. 13 tables | yes |
+| `t3monitor/` | change history per project (production, staging) | yes |
+| `*.t3monitor-key`, `*.t3monitor-auth`, `*.t3monitor-staging-key`, `*.t3monitor-staging-auth` | keys and basic-auth passwords per project, permissions `600` | yes |
+| `.teams-webhook`, `.smtp-password` | Teams webhook, SMTP password, permissions `600` | yes |
+
+Outside the volume, on the server in the project folder:
+
+| File / folder | Content | Backup needed |
+|---|---|---|
+| `.env` | configuration including `WATCHDOCK_SECRET_KEY` and the admin password | yes, keep separately |
+| `certs/` | certificate and key (only with the Traefik add-on; with nginx they are on the nginx server) | yes |
+
+The code is a Git checkout and can be cloned again; the files above cannot. The volume exists as long as nobody runs `docker compose down -v` or `docker volume rm`: never use `-v`.
+
+
+== 9. Backup and restore
+
+Find the volume name once: `docker volume ls | grep watchdock-data` (here `t3-watchdock_watchdock-data`; the prefix is the name of the project folder).
+
+
+-- 9.1 Consistent backup of the database during operation
+
+The database uses WAL mode (files `-wal` and `-shm`). Simply copying `watchdock.db` during operation can be inconsistent. SQLite's backup function creates a consistent copy inside the container, which is then copied out:
+
+```bash
+mkdir -p backup && chmod 700 backup
+docker compose exec -T watchdock python -c "
+import sqlite3
+s = sqlite3.connect('/data/watchdock.db'); d = sqlite3.connect('/tmp/watchdock-backup.db')
+s.backup(d); d.close(); s.close()"
+docker compose cp watchdock:/tmp/watchdock-backup.db backup/watchdock-$(date +%F).db
+docker compose exec -T watchdock rm -f /tmp/watchdock-backup.db
+chmod 600 backup/*.db
+```
+
+VERIFIED on 18.12.2026: the commands created a copy, `pragma integrity_check` returned `ok`, schema version 8. The folder `backup/` is not in `.gitignore`: never check it in.
+
+
+-- 9.2 Full backup
+
+1. Create a database copy as in 9.1.
+2. Copy the other files of the volume (read-only mount, written as a tar archive; VERIFIED on 18.12.2026 that the archive can be created and listed):
+
+```bash
+docker run --rm -v <volume-name>:/data:ro t3-watchdock tar -cf - -C /data . > backup/watchdock-data-$(date +%F).tar
+chmod 600 backup/*.tar
+```
+
+3. Also back up `.env` and, with the Traefik add-on, `certs/`.
+4. Store the key (`WATCHDOCK_SECRET_KEY`, in `.env`) separately from the database backup (e.g. in the password vault). Whoever has database and key can decrypt the GitLab tokens.
+5. Store backups encrypted and with restricted access: they contain password hashes, encrypted tokens and the plain-text keys of the customer sites.
+
+Recommendation: daily by the server's cron, retention according to your backup policy. ASSUMPTION: a restore as a whole has not been tested so far; please run it once on a test instance.
+
+
+-- 9.3 Restore
+
+ASSUMPTION: derived from the backup procedure, not tested.
+
+```bash
+cd /opt/t3-watchdock
+docker compose down                                 # without -v
+docker run --rm -u 10001 -v <volume-name>:/data -v "$PWD/backup":/backup:ro t3-watchdock \
+  sh -c 'rm -f /data/watchdock.db-wal /data/watchdock.db-shm && tar -xf /backup/watchdock-data-YYYY-MM-DD.tar -C /data'
+docker run --rm -u 10001 -v <volume-name>:/data -v "$PWD/backup":/backup:ro t3-watchdock \
+  cp /backup/watchdock-YYYY-MM-DD.db /data/watchdock.db    # newer database copy from 9.1 (optional)
+# put .env back (with the original WATCHDOCK_SECRET_KEY), chmod 600
+docker compose up -d
+```
+
+Then check the functional test (4.7) and sign-in. Without `WATCHDOCK_SECRET_KEY` the container does not start. With a different key it starts, but the GitLab tokens are unusable and must be saved again.
+
+
+== 10. Known restrictions and open points for production
+
+From `docs/plan-db-login-token.md` (section 7) and the check on 18.12.2026:
+
+1. No roles (all signed-in people have the same rights).
+2. Lock only by command line: a locked account needs an admin action.
+3. Failed-attempt limit per address applies to everyone together behind the proxy (see 5.2).
+4. Only one instance possible (section 2): no high availability through parallel operation. Failure protection through backup and fast restore.
+5. SQLite database: meant for one instance with few users, no multi-server operation.
+6. TLS is not part of the default setup: a reverse proxy is required for network access (see 4.3). The examples were not tested on a server.
+7. macOS notifications do not work in the container; use Teams, email and the Activity log.
+8. The admin password stays in `.env` after the first start unless you remove it (see 4.6).
+
+
+== 11. Troubleshooting
+
+| Symptom | Cause and action |
+|---|---|
+| HTTP 404 when called through the DNS name | Host not accepted: set `WATCHDOCK_PUBLIC_URL` or add the name to `WATCHDOCK_ALLOWED_HOSTS`; the proxy must pass the original `Host` header. With the Traefik add-on also check the `Host(...)` rules. Then `docker compose up -d` |
+| Browser certificate warning | certificate not loaded on the proxy, or name does not match. nginx: check `ssl_certificate` paths. Traefik add-on: it then uses its own self-signed one, check the file names in your copy of `dynamic.yml` |
+| HTTP 401 on pages and API | not signed in. Create an account (4.6) |
+| HTTP 429 | rate limit of the proxy (Traefik add-on: 50/s per client) |
+| HTTP 413 | request larger than 10 MB (only expected on project import) |
+| Sign-in rejected with the correct password | account locked after 3 failed attempts: `unlock-user NAME` |
+| All users temporarily cannot sign in | address limit behind the proxy applies to everyone (5 failed attempts in 15 min). A restart resets the counter |
+| Links in emails/Teams point to `127.0.0.1` | Public URL not set (6.1) |
+| Container stops right after start | no `WATCHDOCK_SECRET_KEY` in `.env`: `docker compose logs watchdock` shows "No secret key" |
+| Nobody can sign in on a new installation | log shows `Initial user not created` (password under 12 characters or variables empty): fix `.env`, `docker compose up -d`, or `add-user` (4.6) |
+| Teams message "accepted" but nothing in the channel | check the flow in Teams (*Workflows → Run history*) |
+| Every message arrives twice | a second instance or second worker is running. On the same server check `docker compose ps`, stop a locally started copy of `app.py` |
+| GitLab actions fail | person has no token saved in the profile, or token expired |
+| Automatic TYPO3 update does not start | no responsible person on the project or without a token. Details in *Activity* and in the Teams/email message |
+| After a restore, GitLab tokens are invalid | key file is missing or was newly created: save the tokens again |
+| Task in the scheduler with an error | read the message in the scheduler (e.g. source not reachable): check the firewall rules from 3.3 |
+
+
+== 12. Acceptance checklist
+
+- [ ] DNS name, certificate and key set up on the reverse proxy, no certificate warning in the browser
+- [ ] Ports 80/443 reachable from the company network, port 8787 not reachable
+- [ ] Outbound rules from 3.3 in place
+- [ ] `.env` created (`chmod 600`), `WATCHDOCK_SECRET_KEY` set and backed up separately
+- [ ] `WATCHDOCK_PUBLIC_URL` and `WATCHDOCK_BEHIND_PROXY=1` set, proxy overwrites `X-Forwarded-*`
+- [ ] `docker compose ps`: container *Up (healthy)*
+- [ ] Functional test 4.7 successful (200 / 401 / 200)
+- [ ] First account created, sign-in and sign-out tested, admin password removed from `.env`
+- [ ] Email (and/or Teams) set up, test message received
+- [ ] GitLab token saved in the profile, pipeline status of a project visible
+- [ ] Scheduler: task "TYPO3 health check" successful with *Run now*
+- [ ] Backup (9.1, 9.2) set up, restore tested on a test instance
+- [ ] Monitoring on `/login` and container status set up
+- [ ] Docker starts at system boot, restart test of the server done
+
+
+== 13. Appendix: sources in the repository
+
+- `README.md`: features, commands, configuration, security (English)
+- `compose.yaml`, `Dockerfile`, `gunicorn.conf.py`, `.env.example`: operating configuration
+- `docs/examples/nginx/watchdock.conf`, `docs/examples/traefik-local/`: reverse proxy examples
+- `docs/plan-db-login-token.md`: decisions on login, database, token encryption and production operation
+- `config.example.json`: example configuration
+
+---
+

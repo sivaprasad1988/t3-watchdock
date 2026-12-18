@@ -5,6 +5,7 @@ Key source, first match wins:
   1. WATCHDOCK_SECRET_KEY        the key itself (env variable, e.g. from compose .env)
   2. WATCHDOCK_SECRET_KEY_FILE   path to a file holding the key (e.g. a Docker secret)
   3. ~/.t3-watchdock-secret-key  local start without 1 and 2: created on first use (mode 600)
+     (not with WATCHDOCK_REQUIRE_SECRET_KEY=1, set in the Docker image: a key inside the container is lost with it)
 New key: t3-watchdock gen-secret-key. A changed key makes stored tokens unreadable: they must be saved again.
 """
 import functools
@@ -27,6 +28,9 @@ def _read_key():
     path = os.environ.get("WATCHDOCK_SECRET_KEY_FILE", "").strip()
     if path:
         return Path(path).read_text(encoding="utf-8").strip(), path
+    if os.environ.get("WATCHDOCK_REQUIRE_SECRET_KEY") == "1":
+        raise RuntimeError("No secret key: set WATCHDOCK_SECRET_KEY or WATCHDOCK_SECRET_KEY_FILE "
+                           "(create one with: gen-secret-key). It encrypts the stored GitLab tokens.")
     if not KEY_FILE_DEFAULT.exists():
         fd = os.open(KEY_FILE_DEFAULT, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -42,6 +46,11 @@ def _fernet():
     except ValueError:
         raise RuntimeError(f"Secret key from {source} is not a valid key "
                            "(create one with: t3-watchdock gen-secret-key)") from None
+
+
+def check_key():
+    """Raise at start if there is no usable key."""
+    _fernet()
 
 
 def encrypt(value):
