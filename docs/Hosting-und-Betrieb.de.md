@@ -116,7 +116,7 @@ Die Standardinstallation spricht reines HTTP auf `127.0.0.1:8787`. Für Zugriff 
 **Variante A, eigener nginx (empfohlen):**
 
 1. `docs/examples/nginx/watchdock.conf` auf den nginx-Server kopieren, `watchdock.example.com` und die Zertifikatspfade ersetzen.
-2. In `.env` `WATCHDOCK_PUBLIC_URL=https://<ihr-dns-name>` und `WATCHDOCK_BEHIND_PROXY=1` setzen. Der Host der öffentlichen URL wird automatisch als Host-Header akzeptiert; weitere Namen gehören in `WATCHDOCK_ALLOWED_HOSTS`. Ohne passenden Host lehnt die Anwendung die Anfrage ab (**GEPRÜFT** am 18.12.2026: eine Anfrage mit fremdem `Host`-Header liefert HTTP 404).
+2. In `.env` `WATCHDOCK_PUBLIC_URL=https://<ihr-dns-name>` und `WATCHDOCK_BEHIND_PROXY=1` setzen. Der Host der öffentlichen URL wird automatisch als Host-Header akzeptiert; weitere Namen gehören in `WATCHDOCK_ALLOWED_HOSTS`. Ohne passenden Host lehnt die Anwendung die Anfrage ab (**GEPRÜFT** am 18.12.2026: eine Anfrage mit fremdem `Host`-Header liefert HTTP 403 von der Anwendung, `watchdock/server.py`; hinter dem Traefik-Zusatz liefert stattdessen Traefik 404, wenn keine `Host(...)`-Regel passt).
 3. Der Proxy muss `X-Forwarded-Proto` und `X-Forwarded-For` überschreiben (das Beispiel tut es) und der einzige Weg zu Port 8787 sein. `WATCHDOCK_BEHIND_PROXY=1` nie ohne Proxy setzen.
 4. Läuft nginx auf einem anderen Rechner, `WATCHDOCK_BIND` auf eine nur von dort erreichbare Adresse setzen und per Firewall einschränken.
 
@@ -393,7 +393,7 @@ Aus `docs/plan-db-login-token.md` (Abschnitt 7) und der Prüfung am 18.12.2026:
 
 | Symptom | Ursache und Maßnahme |
 |---|---|
-| HTTP 404 beim Aufruf über den DNS-Namen | Host wird nicht akzeptiert: `WATCHDOCK_PUBLIC_URL` setzen oder den Namen in `WATCHDOCK_ALLOWED_HOSTS` ergänzen; der Proxy muss den ursprünglichen `Host`-Header durchreichen. Beim Traefik-Zusatz zusätzlich die `Host(...)`-Regeln prüfen. Dann `docker compose up -d` |
+| HTTP 403 (nginx) oder 404 (Traefik-Zusatz) beim Aufruf über den DNS-Namen | Host wird nicht akzeptiert (die Anwendung antwortet 403; Traefik antwortet 404, wenn keine `Host(...)`-Regel passt): `WATCHDOCK_PUBLIC_URL` setzen oder den Namen in `WATCHDOCK_ALLOWED_HOSTS` ergänzen; der Proxy muss den ursprünglichen `Host`-Header durchreichen. Beim Traefik-Zusatz zusätzlich die `Host(...)`-Regeln prüfen. Dann `docker compose up -d` |
 | Browser-Warnung zum Zertifikat | Zertifikat nicht auf dem Proxy eingebunden, oder Name passt nicht. nginx: Pfade bei `ssl_certificate` prüfen. Traefik-Zusatz: nutzt dann ein eigenes selbstsigniertes, Dateinamen in Ihrer Kopie von `dynamic.yml` prüfen |
 | HTTP 401 auf Seiten und API | nicht angemeldet. Konto anlegen (4.6) |
 | HTTP 429 | Rate-Limit des Proxys (Traefik-Zusatz: 50/s je Client) |
