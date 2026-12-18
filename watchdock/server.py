@@ -11,8 +11,8 @@ from flask import Flask, Response, g, redirect, request
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from .core import ALLOWED_HOSTS, BASE, BEHIND_PROXY, config, lock, log, now, save_config, stop_event
-from . import auth, db
+from .core import ALLOWED_HOSTS, BASE, BEHIND_PROXY, DEFAULT_TASK, DEFAULT_TYPO3_MAJOR, GITLAB_URL, config, lock, log, now, port, public_url as get_public_url, save_config, stop_event
+from . import __version__, auth, crypto, db
 from .alerts import email_cfg, save_email, save_teams, send_mail, send_teams, smtp_password, teams_cfg, teams_url
 from .extensions import ext_changelog, ext_release
 from .gitlab import delete_token, find_project, gitlab, last_run_status, legacy_token_files, own_avatar, project_info, promote, require_ci, run_pipeline, run_production, save_token, scan_finished, search_projects, set_user, test_token, token_status
@@ -49,6 +49,8 @@ def start_background():
         if _started:
             return
         _started = True
+    crypto.check_key()                      # fail at start, not at the first token
+    auth.bootstrap_admin()                  # WATCHDOCK_ADMIN_USER / _PASSWORD: first login without a shell
     legacy_token_files()                    # former shared .gitlab-token: unused, logged for deletion
     resume_mail_watches()
     threading.Thread(target=scheduler, daemon=True).start()
@@ -89,12 +91,12 @@ def body():
 
 @functools.cache
 def _port():
-    return int(config().get("port", 8787))
+    return port()
 
 
 def _allowed():
-    port = _port()
-    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"} | ALLOWED_HOSTS
+    p = _port()
+    hosts = {f"127.0.0.1:{p}", f"localhost:{p}"} | ALLOWED_HOSTS
     if request.headers.get("Host") not in hosts:                     # DNS rebinding
         return False
     origin = request.headers.get("Origin")
@@ -162,6 +164,7 @@ def state():
     cfg = config()
     return ok({
         "user": g.user,
+        "version": __version__,
         "users": db.user_names(),
         "projects": cfg["projects"],
         "scheduler": sched_view(),
@@ -170,7 +173,10 @@ def state():
         "email_password_set": bool(smtp_password()),
         "teams": teams_cfg(),
         "teams_url_set": bool(teams_url()),
-        "public_url": config().get("public_url", ""),
+        "public_url": get_public_url(),
+        "gitlab_url": GITLAB_URL,
+        "default_task": DEFAULT_TASK,
+        "default_typo3_major": DEFAULT_TYPO3_MAJOR,
         "t3monitor_keys": [p["id"] for p in cfg["projects"] if t3m_key(p["id"])],
         "t3monitor_auth": [p["id"] for p in cfg["projects"] if t3m_auth_password(p["id"])],
         "t3monitor_staging_keys": [p["id"] for p in cfg["projects"] if t3m_key(p["id"], "staging")],
@@ -447,7 +453,7 @@ def versions_get():
 @app.post("/api/versions/refresh")
 def versions_refresh():
     try:
-        return ok(version_report())
+        return ok(version_report(refetch=True))
     except RuntimeError as e:
         return send(409, {"error": str(e)})
 

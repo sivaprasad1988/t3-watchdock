@@ -52,7 +52,7 @@
       "days": [0, 1, 2, 3, 4]
     }
   },
-  "t3monitor_local_vendors": ["gingco"],
+  "t3monitor_local_vendors": [],
   "teams": {
     "enabled": false
   }

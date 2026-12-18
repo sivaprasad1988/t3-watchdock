@@ -89,6 +89,8 @@ function confirmByName(title, bodyHtml, name, action) {
 
 async function refresh() {
   S = await api("/api/state");
+  const ver = $("#ver");
+  if (ver && S.version) { ver.textContent = "v" + S.version; ver.title = "Semantic version " + S.version; ver.hidden = false; }
   const lo = $("#logoutBtn"); lo.title = `Sign out ${S.user}`; lo.setAttribute("aria-label", lo.title);
   const pb = $("#profileBtn"); pb.title = `Profile: ${S.user}`; pb.setAttribute("aria-label", pb.title);
   const pill = $("#tokenPill");
@@ -930,8 +932,8 @@ function branchOpts(list, cur, allowNone, noneLabel = "– none (no promote) –
 }
 
 // Defaults for a new project (work without GitLab; GitLab lookup may refine them)
-const DEFAULTS = {gitlab_url:"https://gitlab.gingco.de", ref:"staging", variables:{}, auto_play:["build:main"],
-  auto_typo3:{enabled:true, major:13, variables:{TARGET_TASK_NAME:"shup01"}, auto_play:[]},
+const DEFAULTS = {get gitlab_url(){ return (typeof S !== "undefined" && S && S.gitlab_url) || "https://gitlab.com"; }, ref:"staging", variables:{}, auto_play:["build:main"],
+  get auto_typo3(){ const t = (typeof S !== "undefined" && S && S.default_task) || ""; return {enabled:true, major:Number((typeof S !== "undefined" && S && S.default_typo3_major) || 13), variables:t ? {TARGET_TASK_NAME:t} : {}, auto_play:[]}; },
   production:{ref:"production", variables:{}, auto_play:["build:main"]}};
 
 // t3monitor instances per project (cfg = config key, f = form field prefix, keys/auth = lists in /api/state)
@@ -1208,7 +1210,7 @@ function viewSettings() {
       ${pfSec("ext", "Address", "Where T3 Watchdock is reached. Used for the links in Teams and email messages.", `
         <form id="urlform" class="pf-form">
           <div class="full"><label for="pu-url">Public URL</label>
-            <input id="pu-url" name="url" type="url" value="${esc(S.public_url || "")}" placeholder="https://local-gitlabrunner.local">
+            <input id="pu-url" name="url" type="url" value="${esc(S.public_url || "")}" placeholder="https://watchdock.local">
             <p class="pf-note">Empty: links point to http://127.0.0.1:8787 and only work on the computer running T3 Watchdock.</p></div>
           <div class="actions"><span class="pf-spacer"></span><button class="btn" type="submit">Save</button></div>
         </form>`)}
@@ -1507,14 +1509,15 @@ async function viewVersions(rep) {
     catch (e) { v.innerHTML = `<div class="sched"><div class="sched-head"><h1>Versions</h1></div><p class="empty">${esc(e.message)}</p></div>`; return; }
     if (v.dataset.pview !== "versions") return;
   }
-  const c = rep.site_counts || {bad: 0, warn: 0, ok: 0, partial: 0}, need = s => s.cells.some(x => x.tone === "bad" || x.tone === "warn");
+  const c = rep.site_counts || {bad: 0, warn: 0, ok: 0, partial: 0, stale: 0}, need = s => s.cells.some(x => x.tone === "bad" || x.tone === "warn");
   const sites = rep.sites.filter(s => vrFilter === "all" || (vrFilter === "bad" ? s.cells.some(x => x.tone === "bad") : need(s)));
   const stat = (k, n, sub, cls) => `<div class="t3stat"><div class="t3stat-k">${k}</div><div class="t3stat-v ${cls}">${n}</div><div class="sub">${sub}</div></div>`;
   let prev = null;
   const span = {}; sites.forEach(s => span[s.project] = (span[s.project] || 0) + 1);   // environments per site
   const rows = sites.map(s => { const first = s.project !== prev; prev = s.project;
     return `<tr class="${first ? "vr-first" : ""}">${first ? `<td class="vr-site" rowspan="${span[s.project]}"><a href="#/p/${encodeURIComponent(s.project)}">${esc(s.name)}</a></td>` : ""}
-      <td class="sub">${s.url ? `<a class="vr-site-link" href="${esc(s.url)}" target="_blank" rel="noopener" title="Open ${esc(s.url)}">${esc(s.env_label)} ${ic("ext", "sm")}</a>` : esc(s.env_label)}</td>
+      <td class="sub">${s.url ? `<a class="vr-site-link" href="${esc(s.url)}" target="_blank" rel="noopener" title="Open ${esc(s.url)}">${esc(s.env_label)} ${ic("ext", "sm")}</a>` : esc(s.env_label)}
+        <div class="${s.stale ? "vr-stale" : ""}" ${s.error ? `title="${esc(s.error)}"` : ""}>${s.fetched ? `read ${esc(relTime(s.fetched))}` : "never read"}${s.stale ? (s.error ? " · last read failed" : " · outdated") : ""}</div></td>
       ${s.cells.map((x, i) => `<td><div class="vr-cell">${vrIc(x.tone)}<div><b>${esc(x.version)}</b>${x.elts ? eltsTag({elts: true}) : ""}
         <div class="sub">${i > 1 && x.kind ? esc(x.kind) + " · " : ""}${esc(x.label)}</div></div></div></td>`).join("")}</tr>`; }).join("");
   // advisories: one collapsible row per site and environment, summary = count per severity
@@ -1536,13 +1539,13 @@ async function viewVersions(rep) {
   }).join("");
   v.innerHTML = `<div class="sched vr">
     <div class="sched-head vr-head"><div><h1>Versions</h1>
-      <p>TYPO3, PHP, database and web server of every site compared with the newest releases · project data ${esc(relTime(rep.generated))}${rep.releases_checked ? ` · releases checked ${esc(relTime(rep.releases_checked))}` : ""} · daily email in <a href="#/scheduler">Scheduler</a></p></div>
+      <p>TYPO3, PHP, database and web server of every site compared with the newest releases · site data read ${rep.data_oldest ? esc(relTime(rep.data_oldest)) + (rep.data_newest !== rep.data_oldest ? " (oldest) to " + esc(relTime(rep.data_newest)) + " (newest)" : "") : "never"}${rep.releases_checked ? ` · releases checked ${esc(relTime(rep.releases_checked))}` : ""} · daily email in <a href="#/scheduler">Scheduler</a></p></div>
       ${progBtn("versions", "Refresh versions now", `data-act="vrrefresh"`)}</div>
     <div class="t3stats vr-stats">
-      ${stat("Sites", rep.sites.length, "Production and staging counted separately", "")}
+      ${stat("Sites", rep.sites.length, c.stale ? `${c.stale} with outdated or failed data (see Environment column)` : "Production and staging counted separately", c.stale ? "sev-1" : "")}
       ${stat("Need security action", c.bad, "At least one red version", c.bad ? "sev-2" : "")}
       ${stat("Need an update", c.warn, "At least one orange version, no red", c.warn ? "sev-1" : "")}
-      ${stat("Up to date", c.ok, c.partial ? `${c.partial} with parts not checked` : "Everything green", c.ok ? "sev0" : "")}</div>
+      ${stat("Up to date", c.ok, c.partial ? `${c.partial} with parts not checked` : "Everything green, data current", c.ok ? "sev0" : "")}</div>
     <div class="vr-bar"><div class="vr-legend">${Object.keys(VR_TONE).map(t => `<span>${vrIc(t)}${esc(VR_TONE[t][1])}</span>`).join("")}</div>
       <select name="vr-filter" aria-label="Filter sites">${[["all", "All sites"], ["need", "Needs action"], ["bad", "Security / end of life only"]]
         .map(([k, l]) => `<option value="${k}" ${vrFilter === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>

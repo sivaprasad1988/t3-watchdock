@@ -12,7 +12,7 @@ Code lives in the watchdock/ package, the web UI in static/.
 
 Settings without a UI (e.g. plugins, port) are changed on the command line:
     python3 app.py config get [KEY]
-    python3 app.py config set KEY JSON      e.g.  config set plugins '{"gingco_patchday": {}}'
+    python3 app.py config set KEY JSON      e.g.  config set plugins '{"example": {}}'
     python3 app.py config unset KEY
 
 Login accounts (also as bin/t3-watchdock …):
@@ -53,6 +53,15 @@ def config_cli(args):
 USER_CMDS = ("add-user", "set-password", "remove-user", "unlock-user", "list-users")
 
 
+def _ask(prompt):
+    """Password: hidden prompt in a terminal; from a pipe (docker exec -T, scripts) one line from stdin, no echo warning."""
+    if sys.stdin.isatty():
+        return getpass.getpass(prompt)
+    sys.stderr.write(prompt)
+    sys.stderr.flush()
+    return sys.stdin.readline().rstrip("\r\n")
+
+
 def user_cli(cmd, args):
     import getpass
     from watchdock import auth, db
@@ -75,9 +84,9 @@ def user_cli(cmd, args):
             return
         if cmd == "add-user":
             auth.check_name(name)
-        pw = getpass.getpass(f"Password for {name}: ")
+        pw = _ask(f"Password for {name}: ")
         auth.check_password(pw)
-        if getpass.getpass("Repeat password: ") != pw:
+        if _ask("Repeat password: ") != pw:
             sys.exit("Passwords do not match")
         (auth.add_user if cmd == "add-user" else auth.set_password)(name, pw)
     except ValueError as e:

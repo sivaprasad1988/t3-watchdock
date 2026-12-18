@@ -1,7 +1,7 @@
 """Create / update project entries in config.json."""
 import re
 
-from .core import config, lock, log, now, save_config
+from .core import GITLAB_URL, config, lock, log, now, save_config
 from .db import typo3_seen_reset, user_get
 from .t3monitor import T3M_ENVS, _t3m_url, t3m_env, _t3m_user, save_t3m_key, t3m_auth_password, t3m_key, t3m_key_file
 
@@ -36,7 +36,7 @@ def build_project(b, pid=None):
         "owner": owner,
         "ci": ci,
         "elts": bool(b.get("elts")),             # site runs TYPO3 ELTS: ELTS releases count as TYPO3 updates in the UI
-        "gitlab_url": (b.get("gitlab_url") or "https://gitlab.gingco.de").strip().rstrip("/"),
+        "gitlab_url": (b.get("gitlab_url") or GITLAB_URL).strip().rstrip("/"),
         "path": path,
         "ref": ref,
         "variables": b.get("variables") or {},

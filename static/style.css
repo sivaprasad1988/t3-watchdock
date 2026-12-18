@@ -57,6 +57,7 @@ nav a{color:var(--mut);padding:6px 12px;border-radius:6px;font-weight:500}
 nav a.on,nav a:hover{color:var(--fg);background:var(--hover)}
 .pill{font-size:15px;padding:3px 10px;border-radius:12px;background:var(--chip);color:var(--mut);white-space:nowrap}
 .pill.bad{color:var(--err)}
+.ver{font-size:12px;padding:2px 8px;border-radius:10px;background:var(--chip);color:var(--mut);white-space:nowrap;margin-left:-8px}
 .theme-btn{border:1px solid var(--bd);cursor:pointer;font:inherit;font-size:15px;color:var(--fg)}
 .theme-btn:hover{background:var(--hover)}
 a.theme-btn#profileBtn.on{color:var(--acc);border-color:var(--acc)}
@@ -145,7 +146,7 @@ h1{font-size:25px;margin:0}h2{font-size:18px;margin:0 0 12px}
 .stack>*+*{margin-top:16px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
 .two{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px;align-items:start}
-@media (max-width:820px){.two{grid-template-columns:1fr}.bar{gap:12px}.brand{display:none}}
+@media (max-width:820px){.two{grid-template-columns:1fr}.bar{gap:12px}.brand,.ver{display:none}}
 .pcard{display:block;color:inherit;background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px;transition:border-color .15s}
 .pcard:hover{border-color:var(--acc)}
 .pcard .name{font-weight:600;font-size:18px}
@@ -795,3 +796,4 @@ details.vr-adv+details.vr-adv{border-top:1px solid var(--bd)}
 @media (max-width:760px){.vr-adv-site{min-width:0}.vr-adv ul{padding-left:16px}}
 .vr-table td.vr-site{vertical-align:middle}
 .typo3-overview td a.vr-site-link{font-weight:400}.vr-site-link{color:inherit;display:inline-flex;align-items:center;gap:4px}.vr-site-link:hover{color:var(--acc)}
+.vr-stale{color:var(--err);font-size:12px}

@@ -11,7 +11,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 from . import crypto, db
-from .core import FINAL_STATUSES, TOKEN_FALLBACK, TOKEN_FILE, config, log, now, stop_event
+from .core import FINAL_STATUSES, GITLAB_URL, TOKEN_FALLBACK, TOKEN_FILE, config, log, now, stop_event
 from .db import last_pipelines, run_add
 
 
@@ -100,7 +100,7 @@ def legacy_token_files():
             log(f"{f} is no longer used (every user has an own token in Profile); delete it")
 
 
-DEFAULT_GITLAB = "https://gitlab.gingco.de"      # same default as the GitLab URL field in the Profile
+DEFAULT_GITLAB = GITLAB_URL                    # WATCHDOCK_GITLAB_URL: same default as the GitLab URL field in the Profile
 
 
 def _main_host(user=None):
@@ -299,7 +299,7 @@ def scan_after_pipeline(project, pipeline_id, ref, timeout=7200):
 def known_host(gitlab_url):
     """Only known GitLab hosts -- the token must not be sent anywhere else."""
     url = (gitlab_url or "").strip().rstrip("/")
-    known = {p["gitlab_url"].rstrip("/") for p in config()["projects"]} | {"https://gitlab.gingco.de"}
+    known = {p["gitlab_url"].rstrip("/") for p in config()["projects"]} | {DEFAULT_GITLAB}
     if url not in known:
         raise RuntimeError(f"Unknown GitLab host: {url}")
     return url

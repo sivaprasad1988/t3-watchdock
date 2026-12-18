@@ -7,13 +7,13 @@ a second worker would run every pipeline trigger and notification twice. Concurr
 import os as _os
 
 from watchdock import db as _db
-from watchdock.core import HOST as _HOST, config as _config
+from watchdock.core import HOST as _HOST, port as _port
 
-bind = f"{_HOST}:{int(_config().get('port', 8787))}"
+bind = f"{_HOST}:{_port()}"
 _db.close()                         # opened in the master only to read the port; the worker opens its own
 workers = 1                         # never more, see above
 worker_class = "gthread"
-threads = int(_os.environ.get("WATCHDOCK_THREADS", 16))
+threads = int(_os.environ.get("WATCHDOCK_THREADS") or 16)
 timeout = 300                       # worker heartbeat; long GitLab / t3monitor calls run in threads
 graceful_timeout = 10
 keepalive = 5
@@ -23,6 +23,7 @@ accesslog = None                    # requests are not logged (as before); app e
 errorlog = "-"
 loglevel = "warning"
 proc_name = "t3-watchdock"
+control_socket_disable = True       # Gunicorn admin socket: not needed (and /app is read-only for the non-root user)
 
 
 def post_worker_init(worker):
