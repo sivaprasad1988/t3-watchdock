@@ -321,6 +321,15 @@ def t3m_advisories(p, h):
     return ((h.get("security") or {}).get("advisories") or []) if p and p.get("elts") else []
 
 
+def t3m_checks(h, cur):
+    """PHP / nginx check of the scheduled security task, only while it matches the version of the newest snapshot
+    (after an update the stored check is outdated until the task runs again: no stale warning)."""
+    sec, cur = h.get("security") or {}, cur or {}
+    php, ngx = sec.get("php"), sec.get("nginx")
+    return (php if php and str(php.get("version")) == str(cur.get("php")) else None,
+            ngx if ngx and str(cur.get("webserver") or "").lower().startswith(f"nginx/{ngx.get('version')}") else None)
+
+
 def t3m_view(pid, env="production"):
     h = load(t3m_history_file(pid, env), {"snapshots": []})
     snaps = h.get("snapshots", [])
@@ -328,6 +337,7 @@ def t3m_view(pid, env="production"):
     sec = {k: v for k, v in (h.get("security") or {}).items() if k != "reported"}
     if sec:
         sec["advisories"] = t3m_advisories(p, h)
+        sec["php"], sec["nginx"] = t3m_checks(h, snaps[0]["data"] if snaps else None)
     return {"env": env, "key_set": bool(t3m_key(pid, env)), "last_check": h.get("last_check"), "last_error": h.get("last_error"),
             "current": snaps[0]["data"] if snaps else None,
             "since": snaps[0]["t"] if snaps else None,
@@ -353,8 +363,8 @@ def t3m_summary():
                 "typo3": c.get("typo3"), **{k: c.get(k) for k in T3M_SERVER}, "errors": sev.count(2), "warnings": sev.count(1), "has_data": bool(c),
                 "ext_updates": len(upd), "ext_major": sum(1 for x in upd if x.get("major")),
                 "advisories": len(t3m_advisories(p, h)),
-                "php_check": (h.get("security") or {}).get("php"),
-                "nginx_check": (h.get("security") or {}).get("nginx"),
+                "php_check": t3m_checks(h, c)[0],
+                "nginx_check": t3m_checks(h, c)[1],
                 "last_check": h.get("last_check"), "last_error": h.get("last_error")}
     return out
 
