@@ -20,3 +20,12 @@ watchdock.db-shm
 state.json.imported-*
 config.json.imported-*
 .venv/
+
+# deployment config (secrets)
+.env
+
+# local output
+reports/
+brag-output/
+
+.local/
