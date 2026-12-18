@@ -198,7 +198,14 @@ const TECH = {
     return m ? `${m[1]}${m[2] ? " " + m[2] : " (version hidden)"}` : ""; }},
   os: {label: "OS", get: x => { const m = String(x.os || "").match(/^([A-Za-z]+)\s+(\d+\.\d+)?/); return m ? `${m[1]}${m[2] ? " " + m[2] : ""}` : ""; }},
 };
-let techFilter = {tech: "typo3", val: "", open: false};
+const TF_KEY = "techFilter";   // kept in localStorage like the grid/list choice: survives a page refresh
+const loadTechFilter = () => { try {
+    const s = JSON.parse(localStorage.getItem(TF_KEY) || "null");
+    if (s && TECH[s.tech]) return {tech: s.tech, val: typeof s.val === "string" ? s.val : "", open: !!s.open};
+  } catch (e) {}
+  return {tech: "typo3", val: "", open: false}; };
+const saveTechFilter = () => { try { techFilter.open ? localStorage.setItem(TF_KEY, JSON.stringify(techFilter)) : localStorage.removeItem(TF_KEY); } catch (e) {} };
+let techFilter = loadTechFilter();
 const techVals = (pid, tech) => { const x = T3SUM?.[pid] || {};
   return [...new Set(T3M_ENVS.map(e => x[e.env]).filter(y => y?.has_data).map(TECH[tech].get).filter(Boolean))]; };
 const verDesc = (a, b) => { const n = s => (s.match(/[\d.]+$/) || ["0"])[0].split(".").map(Number), A = n(a), B = n(b);
@@ -210,7 +217,7 @@ function paintTechFilter() {   // tabs = technology, chips = "All" + versions wi
     b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; });
   const count = new Map();
   S.projects.forEach(p => techVals(p.id, techFilter.tech).forEach(k => count.set(k, (count.get(k) || 0) + 1)));
-  if (techFilter.val && !count.has(techFilter.val)) techFilter.val = "";
+  if (T3SUM && techFilter.val && !count.has(techFilter.val)) { techFilter.val = ""; saveTechFilter(); }   // only once data is loaded: a saved value must survive the first paint
   // TYPO3 / PHP: the tab already names the product, so the chip shows the version only
   // TYPO3 chips get a "v" prefix: v13
   const short = k => techFilter.tech === "typo3" ? "v" + k.replace(/^\S+ /, "")
@@ -222,7 +229,7 @@ function paintTechFilter() {   // tabs = technology, chips = "All" + versions wi
   applyTechFilter();
 }
 function applyTechFilter() {
-  const {tech, val} = techFilter, on = !!(tech && val);
+  const {tech, val} = techFilter, on = !!(tech && val && T3SUM);
   const show = new Set(on ? S.projects.filter(p => techVals(p.id, tech).includes(val)).map(p => p.id) : []);
   document.querySelectorAll("#view [data-pid]").forEach(el => { el.hidden = on && !show.has(el.dataset.pid); });
   if ($("#tfCount")) $("#tfCount").textContent = on ? `${show.size} of ${S.projects.length} projects` : "";
@@ -1626,10 +1633,11 @@ function viewScheduler() {
 
 /* ---------------- actions ---------------- */
 const actions = {
-  tftab(el) { techFilter = {...techFilter, tech: el.dataset.tech, val: ""}; paintTechFilter(); el.focus(); },
-  tfval(el) { techFilter.val = el.dataset.v; document.querySelectorAll("[data-act=tfval]").forEach(b => b.setAttribute("aria-pressed", String(b === el))); applyTechFilter(); },
+  tftab(el) { techFilter = {...techFilter, tech: el.dataset.tech, val: ""}; saveTechFilter(); paintTechFilter(); el.focus(); },
+  tfval(el) { techFilter.val = el.dataset.v; saveTechFilter(); document.querySelectorAll("[data-act=tfval]").forEach(b => b.setAttribute("aria-pressed", String(b === el))); applyTechFilter(); },
   tftoggle(el) {   // off = hide the bar and clear the filter
     const open = !techFilter.open; techFilter = open ? {...techFilter, open} : {tech: "typo3", val: "", open};
+    saveTechFilter();
     $("#tfBar").hidden = !open; el.classList.toggle("on", open); el.setAttribute("aria-expanded", String(open));
     if (open) $("[data-act=tftab][aria-selected=true]")?.focus(); else paintTechFilter();
   },
