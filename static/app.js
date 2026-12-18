@@ -724,7 +724,7 @@ async function loadT3m(p, e, refreshNow) {
     <div class="t3rows">
       ${row("t3-problems", problems.length ? tone : "", "Problems", problems.length ? [errs && nn(errs, "error"), warns && nn(warns, "warning")].filter(Boolean).join(" · ") : "None",
         problems.length ? checksTable(problems) : `<p class="empty">No errors or warnings.</p>`)}
-      ${sec && (adv.length || php?.severity) ? row("", adv.length ? "err" : `sev${php.severity}`, "Security", adv.length ? secStat[1] : esc(php.text), secBody(sec)) : ""}
+      ${sec && (adv.length || php?.severity || sec.nginx?.severity) ? row("t3-sec", adv.length ? "err" : `sev${php?.severity || sec.nginx.severity}`, "Security", adv.length ? secStat[1] : esc(php?.severity ? php.text : sec.nginx.text), secBody(sec)) : ""}
       ${row("", "", "All status checks", total, checksTable(c.status.slice().sort((a, b) => b.severity - a.severity)))}
       ${row("t3-exts", updExt.length ? "warn" : "", "Extensions", `${exts.length}${updTxt ? ` <span class="hchip upd${majExt.length ? " major" : ""}">${ic("update")}<b>${esc(updTxt)}</b></span>` : ""}`, `
       ${local.length ? `<label class="check" style="margin-bottom:8px"><input type="checkbox" class="showLocal"> Show local extensions (${local.length}): ${esc(local.map(([k]) => k).join(", "))}</label>` : ""}
@@ -749,7 +749,7 @@ async function loadT3m(p, e, refreshNow) {
   if (sl) sl.onchange = () => box.querySelectorAll("tr.local").forEach(r => r.hidden = !sl.checked);
 }
 
-function systemOverview({current, last_check, last_error}, env, p) {
+function systemOverview({current, last_check, last_error, security: sec}, env, p) {
   const check = last_error ? `<span class="sev-2" title="${esc(last_error)}">Last check failed</span>`
     : last_check ? `Checked ${esc(fmt(last_check))}` : "";
   if (!current) return check || "No checks yet";
@@ -762,13 +762,21 @@ function systemOverview({current, last_check, last_error}, env, p) {
   const updT = upd.length ? `${upd.length} extension update${upd.length === 1 ? "" : "s"}${major ? ` (${major} major)` : ""} – show details` : "";
   const updChip = upd.length ? `<button type="button" class="hchip upd${major ? " major" : ""}" data-act="t3mopen" data-env="${env}" data-row="t3-exts"
       title="${updT}" aria-label="${updT}">${ic("update")}<b>${upd.length}</b></button>` : "";
+  // security / version-check chips (same sources as the home table): advisories, PHP/nginx support state, newer TYPO3 release
+  const open = (cls, icon, txt, tip, row) => `<button type="button" class="hchip ${cls}" data-act="t3mopen" data-env="${env}"${row ? ` data-row="${row}"` : ""}
+      title="${esc(tip)}" aria-label="${esc(tip)}">${ic(icon)}<b>${esc(txt)}</b></button>`;
+  const advN = (sec?.advisories || []).length, t3u = t3Update(current.typo3, p);
+  const extra = [advN && open("sev-2", "shield", advN, `${advN} security ${advN === 1 ? "advisory" : "advisories"} – show details`, "t3-sec"),
+    sec?.php?.severity && open(`sev-${sec.php.severity}`, "clock", "PHP", `${sec.php.text} – show details`, "t3-sec"),
+    sec?.nginx?.severity && open(`sev-${sec.nginx.severity}`, "clock", "nginx", `${sec.nginx.text} – show details`, "t3-sec"),
+    t3u.target && open("sev-1", "update", t3u.target, `TYPO3 ${t3u.target} available (installed ${current.typo3})${t3u.targetElts ? " – ELTS" : ""}`)].filter(Boolean).join("");
   return `<dl>${versions.map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value || "–")}${label === "TYPO3" && value ? eltsTag(p) : ""}</dd></div>`).join("")}</dl>
     <div class="system-health">${errors || warnings
       ? [["err", "sev-2", errors, "error"], ["warn", "sev-1", warnings, "warning"]].map(([i, cls, n, w]) => {
           const t = `${n} ${w}${n === 1 ? "" : "s"}${n ? " – show details" : ""}`;
           return `<button type="button" class="hchip ${n ? cls : "zero"}" data-act="t3mopen" data-env="${env}" title="${t}" aria-label="${t}">${ic(i)}<b>${n}</b></button>`;
         }).join("")
-      : `<span class="hchip sev0" title="No errors or warnings">${ic("ok")}<b>OK</b></span>`}${updChip}
+      : `<span class="hchip sev0" title="No errors or warnings">${ic("ok")}<b>OK</b></span>`}${updChip}${extra}
     </div>
     ${check ? `<div class="system-check sub">${check}</div>` : ""}`;
 }
