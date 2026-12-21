@@ -643,6 +643,9 @@ button.hchip:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .pf-subhead{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin-bottom:-6px}
 .pf-note{margin:8px 0 0;font-size:13px;color:var(--mut)}
 p.pf-note.full{margin-top:-8px}
+.pf-kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:0;font-size:14px}
+.pf-kv dt{color:var(--mut)}
+.pf-kv dd{margin:0;overflow-wrap:anywhere}
 .pf-label{font-weight:600}
 .pf-desc{margin:4px 0 0;font-size:14px;color:var(--mut);line-height:1.5}
 .pf-desc a{color:var(--fg);text-decoration:underline}

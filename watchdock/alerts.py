@@ -8,56 +8,27 @@ import urllib.error
 import urllib.request
 from email.message import EmailMessage
 
-from .core import SMTP_PASSWORD_FILE, TEAMS_FILE, config, env, env_bool, lock, log, save_config, write_secret
+from .core import TEAMS_FILE, config, env, env_bool, lock, log, save_config, write_secret
 
 
 # ---------------------------------------------------------------- email
-def _env_email():
-    """Default email settings from WATCHDOCK_SMTP_* (used until email settings are saved in the UI)."""
+def email_cfg():
+    """Email settings: environment only (WATCHDOCK_SMTP_*); nothing is read from the UI or config.json."""
+    sec = env("WATCHDOCK_SMTP_SECURITY", "starttls").lower()
+    if sec not in ("starttls", "ssl", "none"):
+        sec = "starttls"
+    try:
+        port = int(env("WATCHDOCK_SMTP_PORT") or (465 if sec == "ssl" else 587))
+    except ValueError:
+        port = 465 if sec == "ssl" else 587
     host = env("WATCHDOCK_SMTP_HOST")
-    if not host:
-        return {}
-    sec = env("WATCHDOCK_SMTP_SECURITY", "starttls")
-    return {"enabled": env_bool("WATCHDOCK_SMTP_ENABLED", True), "host": host, "security": sec,
-            "port": int(env("WATCHDOCK_SMTP_PORT") or (465 if sec == "ssl" else 587)),
-            "user": env("WATCHDOCK_SMTP_USER"), "from": env("WATCHDOCK_SMTP_FROM"),
+    return {"enabled": bool(host) and env_bool("WATCHDOCK_SMTP_ENABLED", True), "host": host, "port": port,
+            "security": sec, "user": env("WATCHDOCK_SMTP_USER"), "from": env("WATCHDOCK_SMTP_FROM"),
             "to": [a for a in re.split(r"[,;\s]+", env("WATCHDOCK_SMTP_TO")) if a]}
 
 
-def email_cfg():
-    e = config().get("email") or _env_email()
-    return {"enabled": bool(e.get("enabled")), "host": e.get("host", ""), "port": int(e.get("port") or 587),
-            "security": e.get("security", "starttls"), "user": e.get("user", ""),
-            "from": e.get("from", ""), "to": e.get("to", [])}
-
-
 def smtp_password():
-    if SMTP_PASSWORD_FILE.exists():
-        return SMTP_PASSWORD_FILE.read_text(encoding="utf-8").strip()
-    return env("WATCHDOCK_SMTP_PASSWORD")      # default until a password is saved in the UI
-
-
-def save_email(b):
-    to = [a.strip() for a in re.split(r"[,;\s]+", b.get("to") or "") if a.strip()]
-    sec = b.get("security", "starttls")
-    if sec not in ("starttls", "ssl", "none"):
-        raise RuntimeError("Security must be starttls, ssl or none")
-    e = {"enabled": bool(b.get("enabled")), "host": (b.get("host") or "").strip(),
-         "port": int(b.get("port") or (465 if sec == "ssl" else 587)), "security": sec,
-         "user": (b.get("user") or "").strip(), "from": (b.get("from") or "").strip(), "to": to}
-    if e["enabled"] and not (e["host"] and e["from"] and to):
-        raise RuntimeError("SMTP host, sender and at least one recipient are required")
-    with lock:
-        cfg = config()
-        cfg["email"] = e
-        save_config(cfg)
-    pw = b.get("password")
-    if b.get("clear_password"):
-        SMTP_PASSWORD_FILE.unlink(missing_ok=True)
-    elif pw:                                   # empty field = keep stored password
-        write_secret(SMTP_PASSWORD_FILE, pw)
-    log("Email settings saved")
-    return e
+    return env("WATCHDOCK_SMTP_PASSWORD")
 
 
 def send_mail(subject, text, cfg=None, html_body=None):
