@@ -69,6 +69,10 @@ SCHEMA = [
     """
     ALTER TABLE users ADD COLUMN gitlab_url TEXT;
     """,
+    # version 9: interface language per user (Profile): en (default) or de
+    """
+    ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT 'en';
+    """,
 ]
 CONFIG_DEFAULTS = {"port": 8787, "check_interval_hours": 6}
 
@@ -354,8 +358,13 @@ def user_reset_failed(name):
 
 
 def user_profile(name):
-    r = _rows("SELECT name, full_name, email, created FROM users WHERE name = ?", (name,))
+    r = _rows("SELECT name, full_name, email, created, lang FROM users WHERE name = ?", (name,))
     return r[0] if r else None
+
+
+def user_lang_set(name, lang):
+    with tx() as c:
+        c.execute("UPDATE users SET lang = ? WHERE name = ?", (lang, name))
 
 
 def user_profile_set(name, full_name, email):

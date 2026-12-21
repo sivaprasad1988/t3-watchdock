@@ -27,8 +27,9 @@ from .scheduler import TASKS, save_sched, sched_run, sched_view, scheduler, vers
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"),        # fixed allowlist, no path traversal
           "/style.css": ("style.css", "text/css; charset=utf-8"),
           "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+          "/i18n.js": ("i18n.js", "text/javascript; charset=utf-8"),
           "/login": ("login.html", "text/html; charset=utf-8")}
-PUBLIC = {("GET", "/login"), ("GET", "/style.css"), ("POST", "/api/login")}     # reachable without a session
+PUBLIC = {("GET", "/login"), ("GET", "/style.css"), ("GET", "/i18n.js"), ("POST", "/api/login")}     # reachable without a session
 MAX_BODY = 10 * 1024 * 1024
 
 app = Flask(__name__, static_folder=None)
@@ -153,6 +154,7 @@ def error(e):
 @app.get("/")
 @app.get("/style.css")
 @app.get("/app.js")
+@app.get("/i18n.js")
 @app.get("/login")
 def static_file():
     name, ctype = STATIC[request.path]
@@ -164,6 +166,7 @@ def state():
     cfg = config()
     return ok({
         "user": g.user,
+        "lang": (db.user_profile(g.user) or {}).get("lang", "en"),
         "version": __version__,
         "users": db.user_names(),
         "projects": cfg["projects"],
@@ -276,7 +279,8 @@ def login():
     except PermissionError as e:
         return send(401, {"error": str(e)})
     log(f"Login: {b.get('name')}")
-    return send(200, {"ok": True}, cookie=_cookie(token, age))
+    return send(200, {"ok": True, "lang": (db.user_profile(b.get("name")) or {}).get("lang", "en")},
+                cookie=_cookie(token, age))
 
 
 @app.post("/api/logout")
@@ -309,6 +313,14 @@ def profile_save():
     b = body()
     try:
         return ok(auth.update_profile(g.user, b.get("full_name"), b.get("email")))
+    except ValueError as e:
+        return send(400, {"error": str(e)})
+
+
+@app.post("/api/profile/lang")
+def profile_lang():
+    try:
+        return ok(auth.set_language(g.user, body().get("lang")))
     except ValueError as e:
         return send(400, {"error": str(e)})
 
