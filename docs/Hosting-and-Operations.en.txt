@@ -229,11 +229,11 @@ docker compose exec watchdock bin/t3-watchdock remove-user NAME  # delete accoun
 -- 6.1 In the interface (menu *Settings*)
 
 - Address → Public URL: the address where users reach the application, e.g. `https://watchdock.<your-domain>`. Used for the links in Teams and email messages. Alternatively set `WATCHDOCK_PUBLIC_URL` in `.env`. If it is empty, the links point to `http://127.0.0.1:8787`. For server operation it is mandatory to set it.
-- Email: only through `WATCHDOCK_SMTP_*` in `.env` (host, port, security `starttls`/`ssl`/`none`, credentials, sender, recipients, `WATCHDOCK_SMTP_ENABLED`). The interface only shows the values and offers a test send.
+- Email: host, port, security (`starttls`/`ssl`/`none`), credentials, sender, recipients, on/off. Defaults come from `WATCHDOCK_SMTP_*` in `.env`; a value saved in the interface wins per field. An empty field uses the `.env` value again, and a note under each field shows its source. The password saved in the interface is stored encrypted in the database. Test send saves first.
 - Microsoft Teams: webhook URL of a workflow ("Send webhook alerts to a channel"), test message. Acceptance by Teams (HTTP 202) does not mean the message appears: then check the flow in Teams under *Workflows → Run history*.
 - Schedule per task: menu *Scheduler*.
 
-Settings saved in the interface win over the variables of `.env`; email (`WATCHDOCK_SMTP_*`) is the exception and comes only from `.env`. Teams can also be given as `WATCHDOCK_TEAMS_*` (full list: `.env.example`).
+Settings saved in the interface win over the variables of `.env`; this applies per field to email (`WATCHDOCK_SMTP_*`) too. Teams can also be given as `WATCHDOCK_TEAMS_*` (full list: `.env.example`).
 
 
 -- 6.2 On the command line

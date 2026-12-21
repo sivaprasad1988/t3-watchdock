@@ -13,7 +13,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .core import ALLOWED_HOSTS, BASE, BEHIND_PROXY, DEFAULT_TASK, DEFAULT_TYPO3_MAJOR, GITLAB_URL, config, lock, log, now, port, public_url as get_public_url, save_config, stop_event
 from . import __version__, auth, crypto, db
-from .alerts import email_cfg, save_teams, send_mail, send_teams, smtp_password, teams_cfg, teams_url
+from .alerts import email_cfg, email_view, save_email, save_teams, send_mail, send_teams, smtp_password, teams_cfg, teams_url
 from .extensions import ext_changelog, ext_release
 from .gitlab import delete_token, find_project, gitlab, last_run_status, legacy_token_files, own_avatar, project_info, promote, require_ci, run_pipeline, run_production, save_token, scan_finished, search_projects, set_user, test_token, token_status
 from .t3monitor import T3M_ENVS, t3m_auth_file, t3m_auth_password, t3m_env, t3m_fetch, t3m_key, t3m_key_file, t3m_summary, t3m_view
@@ -169,7 +169,7 @@ def state():
         "projects": cfg["projects"],
         "scheduler": sched_view(),
         "gitlab_token": token_status(g.user),
-        "email": email_cfg(),
+        "email": email_view(),
         "email_password_set": bool(smtp_password()),
         "teams": teams_cfg(),
         "teams_url_set": bool(teams_url()),
@@ -420,6 +420,11 @@ def public_url():
         save_config(cfg)
     log(f"Public URL set to {url or '(default)'}")
     return ok({"public_url": url})
+
+
+@app.post("/api/email")
+def email():
+    return ok(save_email(body()))
 
 
 @app.post("/api/email/test")
