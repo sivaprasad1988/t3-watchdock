@@ -21,6 +21,8 @@ try { const t = localStorage.getItem("theme"), s = localStorage.getItem("style")
   .login-card .field { margin-bottom: 14px; }
   .login-card input { box-sizing: border-box; }
   .login-card .btn { width: 100%; justify-content: center; margin-top: 6px; padding: 10px 14px; }
+  .login-lang { margin: 16px 0 0; text-align: center; font-size: 13px; }
+  .login-lang a { color: var(--mut); }
   .login-msg { display: none; margin: 0 0 14px; padding: 10px 12px; border-radius: 8px; font-size: 14px; line-height: 1.4;
     color: var(--err); border: 1px solid var(--err); background: color-mix(in srgb, var(--err) 8%, transparent); }
   .login-msg.show { display: block; }
@@ -42,10 +44,15 @@ try { const t = localStorage.getItem("theme"), s = localStorage.getItem("style")
       <input id="password" name="password" type="password" autocomplete="current-password" required></div>
     <button class="btn" type="submit" id="go">Sign in</button>
   </form>
+  <p class="login-lang"><a href="#" id="lang">Deutsch</a></p>
 </main>
+<script src="i18n.js"></script>
 <script>
+document.getElementById("lang").textContent = LANG === "de" ? "English" : "Deutsch";
+document.getElementById("lang").onclick = ev => { ev.preventDefault();
+  try { localStorage.setItem("lang", LANG === "de" ? "en" : "de"); } catch (e) {} location.reload(); };
 const f = document.getElementById("f"), msg = document.getElementById("msg"), go = document.getElementById("go");
-const show = t => { msg.textContent = t; msg.classList.toggle("show", !!t); };
+const show = m => { msg.textContent = t(m); msg.classList.toggle("show", !!m); };
 f.onsubmit = async ev => {
   ev.preventDefault();
   if (!f.name.value.trim() || !f.password.value) return show("Enter name and password.");
@@ -53,7 +60,7 @@ f.onsubmit = async ev => {
   try {
     const r = await fetch("/api/login", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({name: f.name.value.trim(), password: f.password.value})});
-    if (r.ok) return location.replace("/");
+    if (r.ok) { try { localStorage.setItem("lang", (await r.json()).lang === "de" ? "de" : "en"); } catch (e) {} return location.replace("/"); }
     show((await r.json()).error || `Error ${r.status}`);
   } catch (e) { show(e.message); }
   go.disabled = false; go.textContent = "Sign in";

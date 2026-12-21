@@ -120,6 +120,16 @@ def update_profile(name, full_name, email):
     return db.user_profile(name)
 
 
+LANGS = ("en", "de")
+
+
+def set_language(name, lang):
+    if lang not in LANGS:
+        raise ValueError("Language: en or de")
+    db.user_lang_set(name, lang)
+    return db.user_profile(name)
+
+
 def unlock_user(name):
     if not db.user_reset_failed(name):
         raise ValueError(f"No such user: {name}")

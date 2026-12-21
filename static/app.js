@@ -31,7 +31,7 @@ const pUrl = p => `#/p/${encodeURIComponent(p.id)}`;
 /* ---------------- plugins (plugins/<name>, switched on in config.json) ---------------- */
 // A plugin script calls watchdock.register({projectPage(p, view), settingsPage(stack)}); hooks run after each render.
 const PLUGINS = [];
-window.watchdock = {register: hooks => PLUGINS.push(hooks), api, esc, toast, ic, proj: id => proj(id), state: () => S};
+window.watchdock = {register: hooks => PLUGINS.push(hooks), api, t, esc, toast, ic, proj: id => proj(id), state: () => S};
 const pluginHook = (name, ...args) => PLUGINS.forEach(h => { try { h[name]?.(...args); } catch (e) { console.error(e); } });
 async function loadPlugins() {
   let list; try { list = await api("/api/plugins"); } catch { return; }
@@ -89,6 +89,7 @@ function confirmByName(title, bodyHtml, name, action) {
 
 async function refresh() {
   S = await api("/api/state");
+  if (S.lang !== LANG) { try { localStorage.setItem("lang", S.lang); } catch (e) {} return location.reload(); }   // language is per user
   const ver = $("#ver");
   if (ver && S.version) { ver.textContent = "v" + S.version; ver.title = "Semantic version " + S.version; ver.hidden = false; }
   const lo = $("#logoutBtn"); lo.title = `Sign out ${S.user}`; lo.setAttribute("aria-label", lo.title);
@@ -467,7 +468,7 @@ const systemOverviewCard = p => `
 
 // Long date "17 Nov 2026", time "17:14", schedule "Runs Mon–Fri at 15:17" (from "daily at 15:17 (Mon, Tue, Wed, Thu, Fri)")
 const dlong = t => { const x = new Date(t); return Number.isNaN(x.getTime()) ? fmt(t)
-  : x.toLocaleDateString("en-GB", {day: "numeric", month: "short", year: "numeric"}); };
+  : x.toLocaleDateString(LOCALE, {day: "numeric", month: "short", year: "numeric"}); };
 const hm = t => fmt(t).slice(11, 16);
 function runsTxt(sch) {
   const m = /^daily at (\d\d:\d\d) \((.+)\)$/.exec(sch || "");
@@ -1353,7 +1354,7 @@ async function viewProfile() {
   try { me = await api("/api/profile"); } catch (e) { return toast(e.message, true); }
   const shown = me.full_name || me.name;
   const initials = shown.split(/[\s._@-]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("") || "?";
-  const since = me.created ? new Date(me.created).toLocaleDateString("en-GB", {day: "numeric", month: "short", year: "numeric"}) : "";
+  const since = me.created ? new Date(me.created).toLocaleDateString(LOCALE, {day: "numeric", month: "short", year: "numeric"}) : "";
   const tk = S.gitlab_token || {};
   $("#view").innerHTML = `
     <div class="profile">
@@ -1362,10 +1363,12 @@ async function viewProfile() {
         <div><h1 id="pf-shown">${esc(shown)}</h1>
           <p class="sub">${me.full_name ? `@${esc(me.name)} · ` : ""}Member since ${esc(since)}</p></div>
       </div>
-      ${pfSec("user", "Profile", "Your name and email address.", `
+      ${pfSec("user", "Profile", "Your name, email address and interface language.", `
         <form id="pfform" class="pf-form">
           <div class="full"><label for="pf-full">Full name</label><input id="pf-full" name="full_name" maxlength="100" autocomplete="name" value="${esc(me.full_name)}" placeholder="First and last name"></div>
           <div class="full"><label for="pf-mail">Email</label><input id="pf-mail" name="email" type="email" maxlength="254" autocomplete="email" value="${esc(me.email)}" placeholder="name@example.com"></div>
+          <div class="full"><label for="pf-lang">Language</label><select id="pf-lang" name="lang">
+            <option value="en" ${LANG === "en" ? "selected" : ""}>English</option><option value="de" ${LANG === "de" ? "selected" : ""}>Deutsch</option></select></div>
           <div class="actions"><button class="btn" type="submit">Save</button></div>
         </form>`)}
       ${pfSec("palette", "Appearance", "How T3 Watchdock looks for you. Saved in this browser only.", `
@@ -1411,6 +1414,11 @@ async function viewProfile() {
     const f = ev.target;
     try {
       const r = await api("/api/profile", {full_name: f.full_name.value, email: f.email.value});
+      if (f.lang.value !== LANG) {
+        await api("/api/profile/lang", {lang: f.lang.value});
+        try { localStorage.setItem("lang", f.lang.value); } catch (e) {}
+        return location.reload();
+      }
       $("#pf-shown").textContent = r.full_name || r.name; toast("Profile saved");
     }
     catch (e) { toast(e.message, true); }
@@ -1500,9 +1508,9 @@ function relTime(iso) {   // "today 12:06", "yesterday 16:22", "tomorrow 07:00",
   const d = new Date(iso); if (isNaN(d)) return fmt(iso);
   const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(d) - day(new Date())) / 864e5);
-  const hm = d.toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
+  const hm = d.toLocaleTimeString(LOCALE, {hour: "2-digit", minute: "2-digit"});
   const word = {"-1": "yesterday", 0: "today", 1: "tomorrow"}[diff];
-  return `${word || d.toLocaleDateString("en-GB", {day: "numeric", month: "short"})} ${hm}`;
+  return `${word || d.toLocaleDateString(LOCALE, {day: "numeric", month: "short"})} ${hm}`;
 }
 function schedResult(r) {   // "21/24 OK. A: msg | B: msg" -> summary + one row per failure; other results as text
   if (!r) return "";
