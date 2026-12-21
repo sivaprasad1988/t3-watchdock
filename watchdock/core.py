@@ -33,7 +33,6 @@ CONFIG = DATA / "config.json"                   # legacy: imported into watchdoc
 STATE = DATA / "state.json"                     # legacy: imported into watchdock.db on first start
 TOKEN_FILE = DATA / ".gitlab-token"              # legacy shared token: no longer read (logged if present)
 TOKEN_FALLBACK = Path.home() / ".gitlab-token"     # legacy shared token: no longer read (logged if present)
-SMTP_PASSWORD_FILE = DATA / ".smtp-password"        # stored by the app (chmod 600)
 TEAMS_FILE = DATA / ".teams-webhook"                # Teams webhook URL, a secret (chmod 600)
 T3M_DIR = DATA / "t3monitor"                        # t3monitor history per project
 T3M_REPORTS = "internal,security,installed_extensions,system"   # system: PHP, database, OS, web server
