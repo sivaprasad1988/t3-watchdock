@@ -15,7 +15,7 @@ Python web app ([Flask](https://flask.palletsprojects.com), served by [Gunicorn]
 - **GitLab token per user** — only signed-in people use GitLab: everyone saves their own token in *Profile*, so GitLab shows who did what; automatic TYPO3 updates run with the token of the project's responsible person; no shared token; all tokens stored encrypted (see *GitLab tokens*)
 - **Project list** — GitLab projects (path + branch) managed in the UI, stored in the SQLite database `watchdock.db`
 - **Project form pre-fill** — new projects start with defaults (staging/production, `build:main`, TYPO3 13, `TARGET_TASK_NAME` from `WATCHDOCK_DEFAULT_TASK` (empty by default)); branch, production branch and TYPO3 major are select boxes; when GitLab is reachable, project path search plus name, branches, manual jobs (CI lint) and TYPO3 major are read from GitLab
-- **Export / import projects** — *Settings → Export / import projects* writes all projects including their t3monitor keys and Basic auth passwords to one JSON file and reads such a file again (existing projects are skipped unless *Overwrite* is ticked). The GitLab token, Teams webhook URL and SMTP password are never exported
+- **Export / import projects** — *Settings → Export / import projects* writes all projects including their t3monitor keys and Basic auth passwords to one JSON file and reads such a file again (existing projects are skipped unless *Overwrite* is ticked). The GitLab token and Teams webhook URL are never exported (SMTP comes from `.env`)
 - **Run pipelines** — the project page has one card for staging and one for production, each with its own ▶ button (*Run staging*, *Run production*) and its latest pipeline; plus the "TYPO3 update" run (header icon), each with its own CI variables
 - **Run all** — ▶ on the Projects page starts the normal (non-production) pipeline of every project with CI/CD at once (one confirmation, failures reported per project)
 - **Projects without CI/CD** — untick *Uses GitLab CI/CD* in the project form: no pipelines, no TYPO3 auto-update, no *Run all*; the project page shows only the TYPO3 status (t3monitor). Path and branch are optional; with a branch, extension update messages contain ready-to-run commands, without one they only list the updates
@@ -139,6 +139,8 @@ bin/t3-watchdock gen-secret-key       # print a new key for WATCHDOCK_SECRET_KEY
 
 - **`bin/t3-watchdock`** without a command lists all commands. `bin/t3-watchdock start [--no-watch]` starts the app (same as `python3 app.py`); `config …` and the account commands work as with `app.py`. Works from any directory and through a symlink. When T3 Watchdock is installed with Composer, it is available as `vendor/bin/t3-watchdock` (needs `"bin": ["bin/t3-watchdock"]` in a `composer.json`; this repository has none yet).
 - **Docker:** `docker compose exec watchdock bin/t3-watchdock add-user NAME`.
+- **Portainer:** *Containers →* the Watchdock container *→ Console* (the *Exec console* icon). Command `/bin/bash`, **User `watchdock`** (not `root`, so the database file keeps its owner), *Connect*. In the terminal (working directory `/app`) run the account command, for example `bin/t3-watchdock add-user NAME`, and type the password twice yourself. Disconnect when done. Accounts live in the app database, so they survive a container restart; a Linux user added in the console does not create a Watchdock login and is lost when the container is recreated.
+  - If `add-user` stops with `NameError: name 'getpass' is not defined` (a version where the password prompt is broken), use this in the same console: `python3 -c "import builtins,getpass,runpy,sys; builtins.getpass=getpass; sys.argv=['app.py','add-user','NAME']; runpy.run_path('/app/app.py', run_name='__main__')"`.
 - **Names:** 1–64 characters, letters, digits and `. _ @ -`. **Passwords:** at least 12 characters.
 - **Sessions:** 12 hours from sign-in (no extension on activity). *Sign out NAME* in the header ends the session.
 - **Account lock:** 3 failed logins in a row lock the account; also the correct password is then refused. Only `unlock-user NAME` or `set-password NAME` on the command line unlock it. A successful login resets the count. Lock and unlock are written to the log.
@@ -190,10 +192,6 @@ docker compose exec watchdock python app.py config get    # same in Docker
 | `teams.enabled` | Send Teams messages for TYPO3 auto-trigger runs; webhook URL is stored in `.teams-webhook` |
 | `t3monitor_interval_hours` | Old setting: default interval of the TYPO3 health check until a schedule is saved |
 | `t3monitor_local_vendors` | Composer vendors of own extensions, hidden and not tracked in history (default none, or `WATCHDOCK_LOCAL_VENDORS`; `dev-*` versions also count as local) |
-| `email.enabled` | Send email notifications for TYPO3 auto-trigger runs |
-| `email.host` / `email.port` / `email.security` | SMTP server; security `starttls`, `ssl` or `none` |
-| `email.user` | SMTP login (empty = no login); password is stored in `.smtp-password` |
-| `email.from` / `email.to` | Sender and list of recipients |
 | `plugins.<name>` | Switch on a plugin from `plugins/<name>/` and hold its settings (`false` or `{"enabled": false}` = off); see *Plugins* |
 
 Changing a project's TYPO3 major resets its baseline (no immediate trigger).
@@ -242,7 +240,7 @@ Microsoft Teams (no mail server needed):
 
 Anyone who has the webhook URL can post into the channel — treat it like a password (never paste it into chats or tickets).
 
-Email (optional, needs SMTP access): *Settings → Email notifications*: SMTP host, port, security, optional user/password, sender, recipients, tick *Send email notifications*, **Save & send test email**.
+Email (optional, needs SMTP access): set only through `WATCHDOCK_SMTP_*` in `.env` (host, port, security, user, password, sender, recipients, `WATCHDOCK_SMTP_ENABLED`). *Settings → Email* shows the values read-only and has **Send test email**.
 
 - Before the staging pipelines of a new TYPO3 release start, one message "New TYPO3 x released: starting update on staging" lists all affected projects (sent once per project and version, not again on retries).
 - Only pipelines started automatically by the TYPO3 watcher are watched (not manual runs, Run all or production runs).
@@ -252,7 +250,7 @@ Email (optional, needs SMTP access): *Settings → Email notifications*: SMTP ho
 - The pipeline status is polled every 60 s; the message is sent once it has finished. After 24 h without a final status a "NOT FINISHED" message is sent.
 - If the pipeline could not be started, a "NOT STARTED" message is sent (on every failed retry).
 - Pending pipelines are kept in the database (`watchdock.db`) and watched again after a restart.
-- Webhook URL (`.teams-webhook`) and SMTP password (`.smtp-password`) are stored with file mode `600` and never sent to the browser; leave the field empty to keep the stored value.
+- Webhook URL (`.teams-webhook`) is stored with file mode `600` and never sent to the browser; leave the field empty to keep the stored value.
 - Send errors are written to the Activity log.
 
 ## Production pipelines
@@ -303,7 +301,7 @@ docker run -d --name t3-watchdock --restart unless-stopped -p 127.0.0.1:8787:878
 | `WATCHDOCK_LOCAL_VENDORS` | Composer vendors of your own extensions, comma-separated (default none). A value saved with `config set t3monitor_local_vendors` wins. |
 | `WATCHDOCK_ALLOWED_HOSTS` | Extra accepted Host values, comma-separated. |
 | `WATCHDOCK_BEHIND_PROXY` | `1` = trust `X-Forwarded-Proto` / `-For` from your proxy (it must overwrite them). Never set without a proxy. |
-| `WATCHDOCK_SMTP_HOST` `_PORT` `_SECURITY` `_USER` `_PASSWORD` `_FROM` `_TO` `_ENABLED` | Email notifications. *UI: Settings → Email.* |
+| `WATCHDOCK_SMTP_HOST` `_PORT` `_SECURITY` `_USER` `_PASSWORD` `_FROM` `_TO` `_ENABLED` | Email notifications, environment only (*Settings → Email* is read-only, with a test button). |
 | `WATCHDOCK_TEAMS_WEBHOOK_URL`, `WATCHDOCK_TEAMS_ENABLED` | Teams notifications. *UI: Settings → Teams.* |
 | `WATCHDOCK_NO_WATCH` | `1` = start with the TYPO3 release watcher paused (same as `start --no-watch`). |
 | `WATCHDOCK_BIND`, `WATCHDOCK_IMAGE` | Compose only: host address of the published port (default `127.0.0.1`) and image name (default `t3-watchdock:latest`, e.g. a registry path). |
@@ -312,7 +310,7 @@ docker run -d --name t3-watchdock --restart unless-stopped -p 127.0.0.1:8787:878
 | `WATCHDOCK_THREADS`, `TZ`, `WATCHDOCK_DATA` | Request threads (16), time zone (`Europe/Berlin`), data folder (`/data`). |
 
 - Every variable also accepts `NAME_FILE` (path of a file with the value), e.g. `WATCHDOCK_SECRET_KEY_FILE=/run/secrets/key`.
-- Settings marked *UI* are **defaults**: once saved in the web UI, the saved value wins over the variable. Port, host, data folder, proxy mode and secret key are environment only.
+- Settings marked *UI* are **defaults**: once saved in the web UI, the saved value wins over the variable. Email (`WATCHDOCK_SMTP_*`), port, host, data folder, proxy mode and secret key are environment only.
 - **Port trap:** the Host check includes the port. With `docker run -p 18787:8787` the browser sends `127.0.0.1:18787` and gets `403` unless you add it to `WATCHDOCK_ALLOWED_HOSTS`. Compose maps the same port on both sides, so it is fine there.
 - The Host check applies to the published port: the hostname (and port) the browser uses must be `localhost`/`127.0.0.1` with port `WATCHDOCK_PORT`, or listed via `WATCHDOCK_PUBLIC_URL` / `WATCHDOCK_ALLOWED_HOSTS`. Do not map a different host port without a proxy that passes the right `Host`.
 - The container runs as a non-root user (uid `10001`), has a health check and exactly one Gunicorn worker (scheduler threads run inside it).
@@ -385,7 +383,7 @@ Switched off (or missing) plugins answer `404` and load nothing. Settings are re
 - Optional HTTPS with a local mkcert certificate
 - `Host` header check against DNS rebinding
 - `Origin` check and `application/json` requirement on POST against cross-site requests
-- GitLab tokens are stored encrypted in the database, the key outside the data folder (see *GitLab tokens*). Every GitLab call uses one person's own token: the signed-in user, or the responsible person for automatic TYPO3 updates; there is no shared token; a user's GitLab picture is read with that user's own token only. Other secrets (Teams webhook URL, SMTP password, t3monitor keys and Basic auth passwords) are stored in separate files with mode `600`. Only t3monitor keys can be revealed from the project edit form; the project export file contains t3monitor keys and Basic auth passwords in plain text. Both work only on a same-origin HTTPS or localhost request
+- GitLab tokens are stored encrypted in the database, the key outside the data folder (see *GitLab tokens*). Every GitLab call uses one person's own token: the signed-in user, or the responsible person for automatic TYPO3 updates; there is no shared token; a user's GitLab picture is read with that user's own token only. Other secrets (Teams webhook URL, t3monitor keys and Basic auth passwords) are stored in separate files with mode `600`. Only t3monitor keys can be revealed from the project edit form; the project export file contains t3monitor keys and Basic auth passwords in plain text. Both work only on a same-origin HTTPS or localhost request
 - Token, secrets, config, state, t3monitor history and logs are gitignored
 - Outgoing connections: GitLab (only to the GitLab URLs of configured projects), `get.typo3.org`, `news.typo3.com` (security feed), the Teams webhook / SMTP server if enabled, the t3monitor site URLs, `repo.packagist.org` (only public Composer package names are sent), and — when a changelog is opened — `api.github.com`, `raw.githubusercontent.com` or `gitlab.com` (public repository paths and tags only)
 
@@ -417,7 +415,6 @@ Switched off (or missing) plugins answer `404` and load nothing. Settings are re
 | `docs/examples/` | Optional reverse-proxy examples (nginx, local Traefik with mkcert) |
 | `watchdock.db` | SQLite database (stdlib `sqlite3`, mode `600`): projects, settings, runs, log, TYPO3 baselines, scheduler results, pending notifications, user accounts (password hashes, encrypted GitLab tokens) and sessions (gitignored). On first start an existing `config.json` / `state.json` is imported and renamed to `<name>.imported-<time>` (backup) |
 | `.gitlab-token` | Legacy plaintext GitLab token: imported encrypted on start, then deleted (gitignored) |
-| `.smtp-password` | SMTP password (gitignored) |
 | `.teams-webhook` | Teams webhook URL (gitignored) |
 | `*.t3monitor-key` | t3monitor key per project (gitignored) |
 | `*.t3monitor-auth` | Basic auth password per project for t3monitor (gitignored) |

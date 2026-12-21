@@ -199,7 +199,7 @@ docker compose exec watchdock bin/t3-watchdock remove-user NAME  # Konto und Sit
 - Anfragegröße max. 10 MB in der Anwendung (danach 413).
 - Reverse-Proxy (nginx-Beispiel und Traefik-Zusatz): Anfragegröße max. 10 MB, Header `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`. Der Traefik-Zusatz hat zusätzlich ein Rate-Limit (HTTP 429); das nginx-Beispiel hat keines: bei Bedarf ergänzen (**ANNAHME**: nicht Teil des Beispiels).
 - Der Container läuft als unprivilegierter Benutzer `watchdock` (uid 10001, **GEPRÜFT** mit `id`).
-- Geheimnisse außerhalb der Datenbank (Teams-Webhook `.teams-webhook`, SMTP-Passwort `.smtp-password`, t3monitor-Schlüssel `*.t3monitor-key` und weitere) liegen mit Dateirechten `600` im Datenordner und werden nie an den Browser gesendet.
+- Geheimnisse außerhalb der Datenbank (Teams-Webhook `.teams-webhook`, t3monitor-Schlüssel `*.t3monitor-key` und weitere) liegen mit Dateirechten `600` im Datenordner und werden nie an den Browser gesendet.
 - Wer die Webhook-URL von Teams kennt, kann in den Kanal posten: wie ein Passwort behandeln.
 
 ## 6. Konfiguration
@@ -207,11 +207,11 @@ docker compose exec watchdock bin/t3-watchdock remove-user NAME  # Konto und Sit
 ### 6.1 In der Oberfläche (Menü *Settings*)
 
 - **Address → Public URL**: die Adresse, unter der Nutzer die Anwendung erreichen, z. B. `https://watchdock.<ihre-domain>`. Wird für die Links in Teams- und E-Mail-Nachrichten benutzt. Alternativ `WATCHDOCK_PUBLIC_URL` in `.env` setzen. Ist sie leer, zeigen die Links auf `http://127.0.0.1:8787`. Im Serverbetrieb ist sie Pflicht.
-- **E-Mail**: SMTP-Host, Port, Sicherheit (`starttls`, `ssl`, `none`), optionale Zugangsdaten, Absender, Empfänger, Testversand.
+- **E-Mail**: nur über `WATCHDOCK_SMTP_*` in `.env` (Host, Port, Sicherheit `starttls`/`ssl`/`none`, Zugangsdaten, Absender, Empfänger, `WATCHDOCK_SMTP_ENABLED`). Die Oberfläche zeigt die Werte nur an und bietet einen Testversand.
 - **Microsoft Teams**: Webhook-URL eines Workflows ("Send webhook alerts to a channel"), Testnachricht. Eine Annahme durch Teams (HTTP 202) heißt nicht, dass die Nachricht erscheint: dann den Ablauf in Teams unter *Workflows → Ausführungsverlauf* prüfen.
 - Zeitplan je Aufgabe: Menü *Scheduler*.
 
-In der Oberfläche gespeicherte Einstellungen haben Vorrang vor den Variablen aus `.env`. SMTP und Teams lassen sich auch über `WATCHDOCK_SMTP_*` und `WATCHDOCK_TEAMS_*` vorgeben (volle Liste: `.env.example`).
+In der Oberfläche gespeicherte Einstellungen haben Vorrang vor den Variablen aus `.env`; E-Mail (`WATCHDOCK_SMTP_*`) ist die Ausnahme und kommt nur aus `.env`. Teams lässt sich auch über `WATCHDOCK_TEAMS_*` vorgeben (volle Liste: `.env.example`).
 
 ### 6.2 Auf der Kommandozeile
 
@@ -222,7 +222,7 @@ docker compose exec watchdock python app.py config set KEY 'JSON'
 docker compose exec watchdock python app.py config unset KEY
 ```
 
-Wichtige Schlüssel: `port` (Standard 8787, muss zum veröffentlichten Port 8787 passen, sonst lehnt die Host-Prüfung Anfragen ab), `public_url`, `scheduler.<aufgabe>`, `email.*`, `teams.enabled`, `plugins`, `t3monitor_local_vendors` (Standard leer, oder `WATCHDOCK_LOCAL_VENDORS`).
+Wichtige Schlüssel: `port` (Standard 8787, muss zum veröffentlichten Port 8787 passen, sonst lehnt die Host-Prüfung Anfragen ab), `public_url`, `scheduler.<aufgabe>`, `teams.enabled`, `plugins`, `t3monitor_local_vendors` (Standard leer, oder `WATCHDOCK_LOCAL_VENDORS`).
 
 ### 6.3 Umgebungsvariablen (`.env`)
 
@@ -311,7 +311,7 @@ Alle Anwendungsdaten liegen im Docker-Volume `watchdock-data` (eingebunden als `
 | `watchdock.db`, `watchdock.db-wal`, `watchdock.db-shm` | SQLite: Projekte, Einstellungen, Läufe, Log, Scheduler-Ergebnisse, Konten (Passwort-Hashes, verschlüsselte GitLab-Tokens), Sitzungen. 13 Tabellen | ja |
 | `t3monitor/` | Änderungsverlauf je Projekt (Produktion, Staging) | ja |
 | `*.t3monitor-key`, `*.t3monitor-auth`, `*.t3monitor-staging-key`, `*.t3monitor-staging-auth` | Schlüssel und Basic-Auth-Passwörter je Projekt, Rechte `600` | ja |
-| `.teams-webhook`, `.smtp-password` | Teams-Webhook, SMTP-Passwort, Rechte `600` | ja |
+| `.teams-webhook` | Teams-Webhook, Rechte `600` | ja |
 
 Außerhalb des Volumes, auf dem Server im Projektordner:
 
