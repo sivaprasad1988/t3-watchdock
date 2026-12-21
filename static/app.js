@@ -1247,8 +1247,8 @@ function viewSettings() {
           <div class="pf-row r2 full">
             <div><label for="em-user">Username</label><input id="em-user" name="user" value="${emVal(m, "user")}" placeholder="${esc(m.env.user)}" autocomplete="off">${emHint(m, "user")}</div>
             <div><label for="em-pw">Password</label><input id="em-pw" name="password" type="password" autocomplete="new-password"
-              placeholder="${m.password === "ui" ? "Stored here. Leave empty to keep it." : m.password === "env" ? "From .env" : "Not set"}">
-              <p class="pf-note">${m.password === "ui" ? "Set here (encrypted)." : m.password === "env" ? "From .env. Enter a value to override it." : "Not set here or in .env."}</p></div>
+              placeholder="${m.password === "unset" ? "Not set" : "••••••••"}">
+              <p class="pf-note">${m.password === "ui" ? "Set here (encrypted). Leave empty to keep it." : m.password === "env" ? "From .env. Enter a value to override it." : "Not set here or in .env."}</p></div>
           </div>
           <p class="pf-note full">Leave username empty if the server needs no login.</p>
           <div class="pf-subhead full">Messages</div>
