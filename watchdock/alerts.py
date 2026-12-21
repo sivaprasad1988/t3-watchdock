@@ -8,27 +8,116 @@ import urllib.error
 import urllib.request
 from email.message import EmailMessage
 
+from . import crypto, db
 from .core import TEAMS_FILE, config, env, env_bool, lock, log, save_config, write_secret
 
 
 # ---------------------------------------------------------------- email
-def email_cfg():
-    """Email settings: environment only (WATCHDOCK_SMTP_*); nothing is read from the UI or config.json."""
-    sec = env("WATCHDOCK_SMTP_SECURITY", "starttls").lower()
-    if sec not in ("starttls", "ssl", "none"):
-        sec = "starttls"
+_SECURITY = ("starttls", "ssl", "none")
+
+
+def _split_to(v):
+    return [a for a in re.split(r"[,;\s]+", v or "") if a]
+
+
+def _email_env():
+    """WATCHDOCK_SMTP_* as plain values ("" / None = not set)."""
+    return {"host": env("WATCHDOCK_SMTP_HOST"), "port": env("WATCHDOCK_SMTP_PORT"),
+            "security": env("WATCHDOCK_SMTP_SECURITY").lower(), "user": env("WATCHDOCK_SMTP_USER"),
+            "from": env("WATCHDOCK_SMTP_FROM"), "to": env("WATCHDOCK_SMTP_TO"),
+            "enabled": env_bool("WATCHDOCK_SMTP_ENABLED", True)}
+
+
+def _email_override():
+    """Values saved in the UI (database). A missing key or an empty value means: use .env."""
+    return config().get("email") or {}
+
+
+def _stored_password():
+    enc = db.kv_get("smtp_password")
+    if not enc:
+        return ""
     try:
-        port = int(env("WATCHDOCK_SMTP_PORT") or (465 if sec == "ssl" else 587))
-    except ValueError:
-        port = 465 if sec == "ssl" else 587
-    host = env("WATCHDOCK_SMTP_HOST")
-    return {"enabled": bool(host) and env_bool("WATCHDOCK_SMTP_ENABLED", True), "host": host, "port": port,
-            "security": sec, "user": env("WATCHDOCK_SMTP_USER"), "from": env("WATCHDOCK_SMTP_FROM"),
-            "to": [a for a in re.split(r"[,;\s]+", env("WATCHDOCK_SMTP_TO")) if a]}
+        return crypto.decrypt(enc)
+    except RuntimeError:
+        raise RuntimeError("The stored SMTP password cannot be decrypted: the secret key has changed. "
+                           "Save the password again.") from None
 
 
 def smtp_password():
-    return env("WATCHDOCK_SMTP_PASSWORD")
+    return _stored_password() or env("WATCHDOCK_SMTP_PASSWORD")      # UI value wins over .env
+
+
+def email_view():
+    """Effective email settings plus where each value comes from: src[field] = "ui" | "env" | "default" | "unset";
+    env[field] = the .env value (for the hint under each field)."""
+    e, o = _email_env(), _email_override()
+    src, val = {}, {}
+    for k in ("host", "port", "security", "user", "from", "to"):
+        ui = o.get(k)
+        ui = ", ".join(ui) if k == "to" and isinstance(ui, list) else ui
+        if ui not in (None, "", []):
+            val[k], src[k] = ui, "ui"
+        elif e[k]:
+            val[k], src[k] = e[k], "env"
+        else:
+            val[k], src[k] = "", "unset"
+    sec = str(val["security"] or "starttls").lower()
+    if sec not in _SECURITY:
+        sec = "starttls"
+    if src["security"] == "unset":
+        src["security"] = "default"
+    try:
+        port = int(val["port"] or (465 if sec == "ssl" else 587))
+    except ValueError:
+        port = 465 if sec == "ssl" else 587
+    if src["port"] == "unset":
+        src["port"] = "default"
+    flag = bool(o["enabled"]) if "enabled" in o else e["enabled"]
+    src["enabled"] = "ui" if "enabled" in o else "env"
+    pw = "ui" if db.kv_get("smtp_password") else ("env" if env("WATCHDOCK_SMTP_PASSWORD") else "unset")
+    return {"enabled": flag and bool(val["host"]), "flag": flag, "host": val["host"], "port": port, "security": sec,
+            "user": val["user"], "from": val["from"], "to": _split_to(val["to"]), "src": src, "password": pw,
+            "env": {"host": e["host"], "port": e["port"], "security": e["security"], "user": e["user"],
+                    "from": e["from"], "to": e["to"], "enabled": e["enabled"]}}
+
+
+def email_cfg():
+    v = email_view()
+    return {k: v[k] for k in ("enabled", "host", "port", "security", "user", "from", "to")}
+
+
+def save_email(b):
+    """Save the UI values. A field left empty is removed, so the .env value applies again."""
+    sec = (b.get("security") or "").strip().lower()
+    if sec and sec not in _SECURITY:
+        raise RuntimeError("Security must be starttls, ssl or none")
+    port = str(b.get("port") or "").strip()
+    if port and not (port.isdigit() and 1 <= int(port) <= 65535):
+        raise RuntimeError("Port must be a number between 1 and 65535")
+    o = {"host": (b.get("host") or "").strip(), "port": int(port) if port else "", "security": sec,
+         "user": (b.get("user") or "").strip(), "from": (b.get("from") or "").strip(),
+         "to": ", ".join(_split_to(b.get("to")))}
+    o = {k: v for k, v in o.items() if v != ""}
+    if bool(b.get("enabled")) != _email_env()["enabled"]:       # same as .env: keep following .env
+        o["enabled"] = bool(b.get("enabled"))
+    with lock:
+        cfg = config()
+        old = cfg.get("email")
+        cfg["email"] = o
+        save_config(cfg)
+        v = email_view()
+        if v["flag"] and not (v["host"] and v["from"] and v["to"]):
+            cfg["email"] = old or {}               # roll back
+            save_config(cfg)
+            raise RuntimeError("SMTP host, sender and at least one recipient are required (UI or .env)")
+        pw = b.get("password")
+        if b.get("clear_password"):
+            db.kv_set("smtp_password", "")
+        elif pw:                                   # empty field = keep stored password
+            db.kv_set("smtp_password", crypto.encrypt(pw))
+    log("Email settings saved")
+    return email_cfg()
 
 
 def send_mail(subject, text, cfg=None, html_body=None):

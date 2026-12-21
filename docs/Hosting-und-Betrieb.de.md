@@ -207,11 +207,11 @@ docker compose exec watchdock bin/t3-watchdock remove-user NAME  # Konto und Sit
 ### 6.1 In der Oberfläche (Menü *Settings*)
 
 - **Address → Public URL**: die Adresse, unter der Nutzer die Anwendung erreichen, z. B. `https://watchdock.<ihre-domain>`. Wird für die Links in Teams- und E-Mail-Nachrichten benutzt. Alternativ `WATCHDOCK_PUBLIC_URL` in `.env` setzen. Ist sie leer, zeigen die Links auf `http://127.0.0.1:8787`. Im Serverbetrieb ist sie Pflicht.
-- **E-Mail**: nur über `WATCHDOCK_SMTP_*` in `.env` (Host, Port, Sicherheit `starttls`/`ssl`/`none`, Zugangsdaten, Absender, Empfänger, `WATCHDOCK_SMTP_ENABLED`). Die Oberfläche zeigt die Werte nur an und bietet einen Testversand.
+- **E-Mail**: Host, Port, Sicherheit (`starttls`/`ssl`/`none`), Zugangsdaten, Absender, Empfänger, Ein/Aus. Vorgabe über `WATCHDOCK_SMTP_*` in `.env`; ein in der Oberfläche gespeicherter Wert gewinnt je Feld. Ein leeres Feld nutzt wieder den `.env`-Wert; unter jedem Feld steht, woher der Wert kommt. Das Passwort aus der Oberfläche liegt verschlüsselt in der Datenbank. Testversand speichert zuerst.
 - **Microsoft Teams**: Webhook-URL eines Workflows ("Send webhook alerts to a channel"), Testnachricht. Eine Annahme durch Teams (HTTP 202) heißt nicht, dass die Nachricht erscheint: dann den Ablauf in Teams unter *Workflows → Ausführungsverlauf* prüfen.
 - Zeitplan je Aufgabe: Menü *Scheduler*.
 
-In der Oberfläche gespeicherte Einstellungen haben Vorrang vor den Variablen aus `.env`; E-Mail (`WATCHDOCK_SMTP_*`) ist die Ausnahme und kommt nur aus `.env`. Teams lässt sich auch über `WATCHDOCK_TEAMS_*` vorgeben (volle Liste: `.env.example`).
+In der Oberfläche gespeicherte Einstellungen haben Vorrang vor den Variablen aus `.env`; das gilt je Feld auch für E-Mail (`WATCHDOCK_SMTP_*`). Teams lässt sich auch über `WATCHDOCK_TEAMS_*` vorgeben (volle Liste: `.env.example`).
 
 ### 6.2 Auf der Kommandozeile
 

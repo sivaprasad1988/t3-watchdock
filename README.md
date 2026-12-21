@@ -240,7 +240,7 @@ Microsoft Teams (no mail server needed):
 
 Anyone who has the webhook URL can post into the channel — treat it like a password (never paste it into chats or tickets).
 
-Email (optional, needs SMTP access): set only through `WATCHDOCK_SMTP_*` in `.env` (host, port, security, user, password, sender, recipients, `WATCHDOCK_SMTP_ENABLED`). *Settings → Email* shows the values read-only and has **Send test email**.
+Email (optional, needs SMTP access): set through `WATCHDOCK_SMTP_*` in `.env` (host, port, security, user, password, sender, recipients, `WATCHDOCK_SMTP_ENABLED`) and/or in *Settings → Email*. Per field, a value saved in the UI wins; an empty field uses the `.env` value, and a note under each field shows the source. The UI password is stored encrypted in the database. **Send test email** saves, then sends.
 
 - Before the staging pipelines of a new TYPO3 release start, one message "New TYPO3 x released: starting update on staging" lists all affected projects (sent once per project and version, not again on retries).
 - Only pipelines started automatically by the TYPO3 watcher are watched (not manual runs, Run all or production runs).
@@ -301,7 +301,7 @@ docker run -d --name t3-watchdock --restart unless-stopped -p 127.0.0.1:8787:878
 | `WATCHDOCK_LOCAL_VENDORS` | Composer vendors of your own extensions, comma-separated (default none). A value saved with `config set t3monitor_local_vendors` wins. |
 | `WATCHDOCK_ALLOWED_HOSTS` | Extra accepted Host values, comma-separated. |
 | `WATCHDOCK_BEHIND_PROXY` | `1` = trust `X-Forwarded-Proto` / `-For` from your proxy (it must overwrite them). Never set without a proxy. |
-| `WATCHDOCK_SMTP_HOST` `_PORT` `_SECURITY` `_USER` `_PASSWORD` `_FROM` `_TO` `_ENABLED` | Email notifications, environment only (*Settings → Email* is read-only, with a test button). |
+| `WATCHDOCK_SMTP_HOST` `_PORT` `_SECURITY` `_USER` `_PASSWORD` `_FROM` `_TO` `_ENABLED` | Email notifications. Defaults: a value saved in *Settings → Email* wins per field, empty fields use these variables. |
 | `WATCHDOCK_TEAMS_WEBHOOK_URL`, `WATCHDOCK_TEAMS_ENABLED` | Teams notifications. *UI: Settings → Teams.* |
 | `WATCHDOCK_NO_WATCH` | `1` = start with the TYPO3 release watcher paused (same as `start --no-watch`). |
 | `WATCHDOCK_BIND`, `WATCHDOCK_IMAGE` | Compose only: host address of the published port (default `127.0.0.1`) and image name (default `t3-watchdock:latest`, e.g. a registry path). |
@@ -310,7 +310,7 @@ docker run -d --name t3-watchdock --restart unless-stopped -p 127.0.0.1:8787:878
 | `WATCHDOCK_THREADS`, `TZ`, `WATCHDOCK_DATA` | Request threads (16), time zone (`Europe/Berlin`), data folder (`/data`). |
 
 - Every variable also accepts `NAME_FILE` (path of a file with the value), e.g. `WATCHDOCK_SECRET_KEY_FILE=/run/secrets/key`.
-- Settings marked *UI* are **defaults**: once saved in the web UI, the saved value wins over the variable. Email (`WATCHDOCK_SMTP_*`), port, host, data folder, proxy mode and secret key are environment only.
+- Settings marked *UI* are **defaults**: once saved in the web UI, the saved value wins over the variable. Port, host, data folder, proxy mode and secret key are environment only.
 - **Port trap:** the Host check includes the port. With `docker run -p 18787:8787` the browser sends `127.0.0.1:18787` and gets `403` unless you add it to `WATCHDOCK_ALLOWED_HOSTS`. Compose maps the same port on both sides, so it is fine there.
 - The Host check applies to the published port: the hostname (and port) the browser uses must be `localhost`/`127.0.0.1` with port `WATCHDOCK_PORT`, or listed via `WATCHDOCK_PUBLIC_URL` / `WATCHDOCK_ALLOWED_HOSTS`. Do not map a different host port without a proxy that passes the right `Host`.
 - The container runs as a non-root user (uid `10001`), has a health check and exactly one Gunicorn worker (scheduler threads run inside it).

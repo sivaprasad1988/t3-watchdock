@@ -1233,22 +1233,38 @@ function viewSettings() {
             <button class="btn sec" type="button" data-act="teamstest" title="Saves, then sends a test message">Send test message</button>
             <button class="btn" type="submit">Save</button></div>
         </form>`)}
-      ${pfSec("mail", "Email", "Set in the .env file (WATCHDOCK_SMTP_*), not editable here", `
-        <div class="pf-form">
-          <dl class="pf-kv full">
-            <dt>Status</dt><dd>${m.enabled ? "On" : "Off"}${S.email_password_set ? "" : (m.user ? " · password missing" : "")}</dd>
-            <dt>Server</dt><dd>${m.host ? `${esc(m.host)}:${esc(m.port)} (${esc({starttls: "STARTTLS", ssl: "SSL/TLS", none: "None"}[m.security])})` : "Not set"}</dd>
-            <dt>Username</dt><dd>${esc(m.user) || "–"}</dd>
-            <dt>Sender</dt><dd>${esc(m.from) || "–"}</dd>
-            <dt>Recipients</dt><dd>${esc(m.to.join(", ")) || "–"}</dd>
-          </dl>
-          <div class="actions"><span class="pf-spacer"></span>
-            <button class="btn sec" type="button" data-act="mailtest" title="Sends a test email with the .env settings">Send test email</button></div>
-        </div>`)}
+      ${pfSec("mail", "Email", "Notifications via your SMTP server. Values set here override .env (WATCHDOCK_SMTP_*)", `
+        <form id="eform" class="pf-form">
+          <label class="pf-toggle full"><span>Send email notifications</span><input type="checkbox" class="switch" role="switch" name="enabled" ${m.flag ? "checked" : ""}></label>
+          <p class="pf-note full">${m.src.enabled === "ui" ? `Set here (.env: ${m.env.enabled ? "on" : "off"})` : `From .env (${m.env.enabled ? "on" : "off"})`}</p>
+          <div class="pf-subhead full">Server</div>
+          <div class="pf-row r3 full">
+            <div><label for="em-host">SMTP host</label><input id="em-host" name="host" value="${emVal(m, "host")}" placeholder="${esc(m.env.host || "smtp.example.com")}">${emHint(m, "host")}</div>
+            <div><label for="em-port">Port</label><input id="em-port" name="port" type="number" min="1" max="65535" value="${emVal(m, "port")}" placeholder="${esc(m.env.port || "587")}">${emHint(m, "port", m.port)}</div>
+            <div><label for="em-sec">Security</label><select id="em-sec" name="security"><option value="">${m.env.security ? `From .env (${esc(SEC_LABEL[m.env.security] || m.env.security)})` : "Default (STARTTLS)"}</option>${Object.entries(SEC_LABEL)
+              .map(([k, l]) => `<option value="${k}" ${m.src.security === "ui" && m.security === k ? "selected" : ""}>${l}</option>`).join("")}</select>${emHint(m, "security", SEC_LABEL[m.security])}</div>
+          </div>
+          <div class="pf-row r2 full">
+            <div><label for="em-user">Username</label><input id="em-user" name="user" value="${emVal(m, "user")}" placeholder="${esc(m.env.user)}" autocomplete="off">${emHint(m, "user")}</div>
+            <div><label for="em-pw">Password</label><input id="em-pw" name="password" type="password" autocomplete="new-password"
+              placeholder="${m.password === "unset" ? "Not set" : "••••••••"}">
+              <p class="pf-note">${m.password === "ui" ? "Set here (encrypted). Leave empty to keep it." : m.password === "env" ? "From .env. Enter a value to override it." : "Not set here or in .env."}</p></div>
+          </div>
+          <p class="pf-note full">Leave username empty if the server needs no login.</p>
+          <div class="pf-subhead full">Messages</div>
+          <div class="full"><label for="em-from">Sender</label><input id="em-from" name="from" value="${emVal(m, "from")}" placeholder="${esc(m.env.from || "launcher@example.com")}">${emHint(m, "from")}</div>
+          <div class="full"><label for="em-to">Recipients</label><input id="em-to" name="to" value="${emVal(m, "to")}" placeholder="${esc(m.env.to || "a@example.com, b@example.com")}">${emHint(m, "to")}
+            <p class="pf-note">Separate addresses with commas.</p></div>
+          <p class="pf-note full">Empty fields use the .env value. A value entered here always wins over .env.</p>
+          <div class="actions">${m.password === "ui" ? `<button class="pf-link danger" type="button" data-act="mailpwdel">Remove password</button>` : ""}
+            <span class="pf-spacer"></span>
+            <button class="btn sec" type="button" data-act="mailtest" title="Saves, then sends a test email">Send test email</button>
+            <button class="btn" type="submit">Save</button></div>
+        </form>`)}
       ${pfSec("archive", "Projects", "Export and import all projects", `
         <div class="pf-form">
           <div class="pf-split full">
-            <div><div class="pf-label">Export</div><p class="pf-desc">Download every project as one file. It contains t3monitor keys and Basic auth passwords in plain text; the GitLab token and Teams webhook are never exported.</p></div>
+            <div><div class="pf-label">Export</div><p class="pf-desc">Download every project as one file. It contains t3monitor keys and Basic auth passwords in plain text; the GitLab token, Teams webhook and SMTP password are never exported.</p></div>
             <button class="btn sec" type="button" data-act="projexport">${ic("download", "sm")} Export projects</button>
           </div>
           <hr class="pf-hr full">
@@ -1288,6 +1304,10 @@ function viewSettings() {
     ev.preventDefault();
     try { await api("/api/public-url", {url: ev.target.url.value}); await refresh(); viewSettings(); toast("Address saved"); }
     catch (e) { toast(e.message, true); }
+  };
+  $("#eform").onsubmit = async ev => {
+    ev.preventDefault();
+    try { await saveEmail(); toast("Email settings saved"); closeAfter(ev); } catch (e) { toast(e.message, true); }
   };
   pluginHook("settingsPage", $("#view > .stack"));
 }
@@ -1450,6 +1470,21 @@ async function viewPlugins() {
       location.reload();
     } catch (e) { toast(e.message, true); btn.disabled = false; }
   });
+}
+const SEC_LABEL = {starttls: "STARTTLS", ssl: "SSL/TLS", none: "None"};
+// Email: the input holds only a value set in the UI; the .env value shows as placeholder and in the note below.
+const emVal = (m, k) => m.src[k] === "ui" ? esc(k === "to" ? m.to.join(", ") : m[k]) : "";
+function emHint(m, k, shown) {
+  const envV = m.env[k], envTxt = envV ? esc(k === "security" ? (SEC_LABEL[envV] || envV) : envV) : "not set";
+  if (m.src[k] === "ui") return `<p class="pf-note">Set here (.env: ${envTxt})</p>`;
+  if (m.src[k] === "env") return `<p class="pf-note">From .env</p>`;
+  return `<p class="pf-note">${k === "port" || k === "security" ? `Default (${esc(shown)}), .env: not set` : "Not set here or in .env"}</p>`;
+}
+async function saveEmail(extra) {
+  const f = $("#eform");
+  await api("/api/email", {enabled:f.enabled.checked, host:f.host.value, port:f.port.value, security:f.security.value,
+    user:f.user.value, password:f.password.value, from:f.from.value, to:f.to.value, ...extra});
+  await refresh(); viewSettings();
 }
 async function saveTeams(extra) {
   const f = $("#msform");
@@ -1732,8 +1767,12 @@ const actions = {
   },
   async mailtest(el) {
     el.disabled = true;
-    try { toast((await api("/api/email/test", {})).msg); el.disabled = false; }
+    try { await saveEmail(); toast((await api("/api/email/test", {})).msg); }
     catch (e) { toast(e.message, true); el.disabled = false; }
+  },
+  async mailpwdel() {
+    if (!confirm("Remove the password stored here? A password from .env (if any) applies again.")) return;
+    try { await saveEmail({password:"", clear_password:true}); toast("Stored SMTP password removed"); } catch (e) { toast(e.message, true); }
   },
   async schedrun(el) {
     el.disabled = true; el.textContent = "Running…";
