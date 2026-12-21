@@ -219,7 +219,7 @@ docker compose exec watchdock bin/t3-watchdock remove-user NAME  # delete accoun
 - Request size max. 10 MB in the application (then 413).
 - Reverse proxy (nginx example and Traefik add-on): request size max. 10 MB, headers `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`. The Traefik add-on also has a rate limit (HTTP 429); the nginx example has none: add one if required (ASSUMPTION: not part of the example).
 - The container runs as the unprivileged user `watchdock` (uid 10001, VERIFIED with `id`).
-- Secrets outside the database (Teams webhook `.teams-webhook`, SMTP password `.smtp-password`, t3monitor keys `*.t3monitor-key` and more) are in the data folder with file permissions `600` and are never sent to the browser.
+- Secrets outside the database (Teams webhook `.teams-webhook`, t3monitor keys `*.t3monitor-key` and more) are in the data folder with file permissions `600` and are never sent to the browser.
 - Whoever knows the Teams webhook URL can post into the channel: treat it like a password.
 
 
@@ -229,11 +229,11 @@ docker compose exec watchdock bin/t3-watchdock remove-user NAME  # delete accoun
 -- 6.1 In the interface (menu *Settings*)
 
 - Address → Public URL: the address where users reach the application, e.g. `https://watchdock.<your-domain>`. Used for the links in Teams and email messages. Alternatively set `WATCHDOCK_PUBLIC_URL` in `.env`. If it is empty, the links point to `http://127.0.0.1:8787`. For server operation it is mandatory to set it.
-- Email: SMTP host, port, security (`starttls`, `ssl`, `none`), optional credentials, sender, recipients, test send.
+- Email: only through `WATCHDOCK_SMTP_*` in `.env` (host, port, security `starttls`/`ssl`/`none`, credentials, sender, recipients, `WATCHDOCK_SMTP_ENABLED`). The interface only shows the values and offers a test send.
 - Microsoft Teams: webhook URL of a workflow ("Send webhook alerts to a channel"), test message. Acceptance by Teams (HTTP 202) does not mean the message appears: then check the flow in Teams under *Workflows → Run history*.
 - Schedule per task: menu *Scheduler*.
 
-Settings saved in the interface win over the variables of `.env`. SMTP and Teams can also be given as `WATCHDOCK_SMTP_*` and `WATCHDOCK_TEAMS_*` (full list: `.env.example`).
+Settings saved in the interface win over the variables of `.env`; email (`WATCHDOCK_SMTP_*`) is the exception and comes only from `.env`. Teams can also be given as `WATCHDOCK_TEAMS_*` (full list: `.env.example`).
 
 
 -- 6.2 On the command line
@@ -245,7 +245,7 @@ docker compose exec watchdock python app.py config set KEY 'JSON'
 docker compose exec watchdock python app.py config unset KEY
 ```
 
-Important keys: `port` (default 8787, must match the published port 8787, otherwise the host check rejects requests), `public_url`, `scheduler.<task>`, `email.*`, `teams.enabled`, `plugins`, `t3monitor_local_vendors` (default none, or `WATCHDOCK_LOCAL_VENDORS`).
+Important keys: `port` (default 8787, must match the published port 8787, otherwise the host check rejects requests), `public_url`, `scheduler.<task>`, `teams.enabled`, `plugins`, `t3monitor_local_vendors` (default none, or `WATCHDOCK_LOCAL_VENDORS`).
 
 
 -- 6.3 Environment variables (`.env`)
@@ -342,7 +342,7 @@ All application data is in the Docker volume `watchdock-data` (mounted as `/data
 | `watchdock.db`, `watchdock.db-wal`, `watchdock.db-shm` | SQLite: projects, settings, runs, log, scheduler results, accounts (password hashes, encrypted GitLab tokens), sessions. 13 tables | yes |
 | `t3monitor/` | change history per project (production, staging) | yes |
 | `*.t3monitor-key`, `*.t3monitor-auth`, `*.t3monitor-staging-key`, `*.t3monitor-staging-auth` | keys and basic-auth passwords per project, permissions `600` | yes |
-| `.teams-webhook`, `.smtp-password` | Teams webhook, SMTP password, permissions `600` | yes |
+| `.teams-webhook` | Teams webhook, permissions `600` | yes |
 
 Outside the volume, on the server in the project folder:
 
